@@ -4,9 +4,9 @@ import {mountLibrary} from './library.js'
 import {studio} from './scene.js'
 import {createIcons,Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,
   StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
-  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy} from 'lucide'
+  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Sparkles} from 'lucide'
 const icons={Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,StepBack,Play,Pause,
-  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy}
+  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Sparkles}
 const paint=()=>createIcons({icons})
 const $=s=>document.querySelector(s)
 const all=s=>[...document.querySelectorAll(s)]
@@ -131,12 +131,12 @@ function showClip(key,data,original=false,at=0){
   }
   repeat('none')
   video.pause();video.removeAttribute('src');video.load()
-  $('#compare').hidden=!original;$('#compare').classList.toggle('on',original)
+  $('#refine').hidden=$('#compare').hidden=!original;$('#compare').classList.toggle('on',original)
   video.hidden=!original
   if(original)video.src='/api/video/'+key
   setName(data.name)
   $('#division').textContent=data.division
-  $('#subtitle').textContent=t(models.divisions[clip.division].label)+' · '+t(clip.source==='estimate'?'单目估算':'Agent 导入')
+  $('#subtitle').textContent=t(models.divisions[clip.division].label)+' · '+t(clip.source==='estimate'?'单目估算':'标定还原')
   if(clip.frames[0].unresolved)$('#subtitle').textContent+=' · '+t('按画面')
   $('#duration').textContent=precise(clip.duration)
   seek.max=clip.duration
@@ -199,9 +199,10 @@ function upload(){
       <small id="lengthHint" aria-live="polite"></small>
     </div>
     <p>按原片方向解析，练习时可开启模型镜像。遮挡、深度和绕绳关系为估算。</p>
-    <p>限 120 秒、256 MB 以内。原片和结果保存在本机。</p>
+    <p>限 120 秒、256 MB 以内。原片和结果保存在本机，AI 精修限 30 秒。</p>
+    <label class="check"><input type="checkbox" id="thenRefine"><span>解析后用 AI 精修。画面会发送给 Anthropic，并按用量计费。</span></label>
     <button class="primary" id="submit">开始解析</button>
-    <footer><button class="link" id="import">导入 Agent JSON</button><a href="/api/schema" download="yoyo.schema.json">下载协议</a></footer>
+    <footer><button class="link" id="import">导入动作 JSON</button><a href="/api/schema" download="yoyo.schema.json">下载协议</a></footer>
     <input type="file" id="json" accept=".json" hidden>`)
   let file
   const group=$('#group'),mode=$('#lengthMode'),right=$('#cordLength'),left=$('#leftLength')
@@ -233,7 +234,13 @@ function upload(){
       await load(row.id)
     }catch(e){showError(e)}
   }
+  const wantsRefine=$('#thenRefine')
+  if(!state.assistant){
+    wantsRefine.disabled=true
+    wantsRefine.nextElementSibling.textContent=t('要在解析后用 AI 精修，请先在使用指南的 AI 设置中填写 API Key。')
+  }
   click('submit',async()=>{
+    const refineAfter=wantsRefine.checked
     if(!file)return $('#file').click()
     if(file.size>256*1024**2)return showError(Error(t('请选择 256 MB 以内的视频')))
     const body=new FormData()
@@ -258,8 +265,10 @@ function upload(){
         if(row.error)throw Error(t(row.error))
         if(row.clip){
           
-          if(modal.open&&task.isConnected)await load(key,row.clip.video)
+          const watching=modal.open&&task.isConnected
+          if(watching)await load(key,row.clip.video)
           else toast(t('解析完成，已保存到「我的招式」'))
+          if(refineAfter)startRefine(key,watching)
           break
         }
         bar.value=row.progress
@@ -325,39 +334,144 @@ click('desk',()=>{modal.close();viewer.view();selectView('home')})
 let state
 function updateStatus(next){
   state=next
-  const badge=$('#agentStatus')
+  const badge=$('#aiStatus')
   if(badge){
-    badge.textContent=t(next.ready?'Agent 已就绪':'等待配置')
-    badge.classList.toggle('ready',next.ready)
+    badge.textContent=t(next.assistant?'AI 已就绪':'尚未填写 API Key')
+    badge.classList.toggle('ready',next.assistant)
   }
+  $('#refine').classList.toggle('on',!!next.refining)
   $('#update').hidden=!next.update
   if(next.update)$('#update').title=t('下载并安装更新')+' · '+next.update
 }
-function agentSetup(){
-  dialog('连接你的 Agent',`
-    <div class="agent-bar"><span id="agentStatus" role="status"></span><div class="languages">${$('.languages').innerHTML}</div></div>
-    <p>将下面的提示复制给本机 Agent。它会检查模型并安装分析技能，完成后这里会自动更新。</p>
-    <textarea readonly rows="4" id="prompt" aria-label="Agent prompt"></textarea>
-    <button class="primary" id="copy"><i data-lucide="copy"></i><span>复制提示</span></button>
-    <footer><small>稍后可在使用指南中重新打开。</small><button class="link" id="practice">开始练习</button></footer>`)
+async function aiSettings(after){
+  let cfg
+  try{cfg=await api('assistant')}catch(e){return toast(e.message)}
+  dialog('AI 设置',`
+    <div class="agent-bar"><span id="aiStatus" role="status"></span><div class="languages">${$('.languages').innerHTML}</div></div>
+    <p>填写自己的 Claude API Key 后，工作台可直接用 Claude 对照原片还原绳路，无需安装其他 Agent。</p>
+    <label class="field"><span>Claude API Key</span><input id="aiKey" type="password" autocomplete="off" spellcheck="false"></label>
+    <div class="fields">
+      <label>模型<select id="aiModel">${Object.entries(cfg.models).map(([key,label])=>'<option value="'+esc(key)+'">'+esc(label)+'</option>').join('')}</select></label>
+      <label>每段视频费用上限（美元）<input id="aiBudget" type="number" min="${cfg.budgetRange[0]}" max="${cfg.budgetRange[1]}" step="any" required></label>
+    </div>
+    <p>精修时，视频画面会发送给 Anthropic 并按用量计入你的 API 账户。Key 以明文保存在本机安装目录的 .yoyo 文件夹中。</p>
+    <p class="error" id="aiError" role="alert" hidden></p>
+    <button class="primary" id="aiSave">保存</button>
+    <footer><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">获取 API Key</a>
+      <button class="link" id="aiForget">移除已保存的 Key</button><button class="link" id="practice">开始练习</button></footer>`)
   updateStatus(state)
-  const prompt=$('#prompt')
-  prompt.value=en
-    ? 'Read "'+state.bootstrap+'" and follow its steps to configure the bundled YoYo CopyCat CLI and install the analysis skill for this agent.'
-    : '请阅读「'+state.bootstrap+'」，按步骤为当前环境配置随包安装的 YoYo CopyCat CLI 并安装分析 Skill。'
-  click('copy',async()=>{
+  const key=$('#aiKey'),model=$('#aiModel'),budget=$('#aiBudget'),save=$('#aiSave'),error=$('#aiError')
+  function show(next){
+    cfg=next
+    key.value=''
+    key.placeholder=cfg.source==='environment'?t('使用环境变量 ANTHROPIC_API_KEY'):cfg.configured?t('已保存')+' ····'+cfg.hint:'sk-ant-…'
+    model.value=cfg.model
+    budget.value=cfg.budget
+    $('#aiForget').hidden=cfg.source!=='saved'
+    updateStatus({...state,assistant:cfg.configured})
+  }
+  show(cfg)
+  async function send(path,options){
+    error.hidden=true
+    save.disabled=true
+    save.textContent=t('正在检查…')
     try{
-      await navigator.clipboard.writeText(prompt.value)
-      $('#copy span').textContent=t('已复制')
-    }catch{
-      prompt.select()
-      $('#copy span').textContent=t('已选中文本，请手动复制')
+      show(await api(path,options))
+      return true
+    }catch(e){
+      error.textContent=e.message
+      error.hidden=false
+    }finally{
+      save.disabled=false
+      save.textContent=t('保存')
     }
+  }
+  click('aiSave',async()=>{
+    if(!budget.reportValidity())return
+    const change={model:model.value,budget:budget.valueAsNumber}
+    if(key.value.trim())change.key=key.value.trim()
+    if(!await send('assistant',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)}))return
+    if(!cfg.configured)return key.focus()
+    toast(t('AI 设置已保存'))
+    if(after&&save.isConnected)after()
   })
+  click('aiForget',()=>send('assistant/key',{method:'DELETE'}))
   click('practice',()=>modal.close())
   if(state.welcome)modal.addEventListener('close',()=>{
     api('preferences?welcomed=true',{method:'POST'}).catch(e=>toast(e.message))
   },{once:true})
+}
+const money=n=>'$'+Number(n||0).toFixed(2)
+let following
+async function startRefine(source,visible=true){
+  try{
+    const {id:key}=await api('clips/'+source+'/refine',{method:'POST'})
+    updateStatus({...state,refining:key})
+    await followRefine(key,visible)
+  }catch(e){
+    if(visible)refineFailed(e.message)
+    else toast(e.message)
+  }
+}
+function refineFailed(message,detail){
+  dialog('AI 精修未完成','<p class="error">'+esc(message)+'</p>'+(detail?'<p class="detail">'+esc(detail)+'</p>':'')+
+    '<p>原有回放没有改动。</p><button class="primary" id="aiOpen">AI 设置</button>')
+  click('aiOpen',()=>aiSettings())
+}
+function refineProgress(key){
+  dialog('AI 精修中',`<p id="aiPhase" role="status"></p><progress max="100" value="0"></progress>
+    <p>可能需要较长时间。可关闭窗口继续练习，完成后会另存为新回放，原有回放保留。</p>
+    <footer><button id="aiCancel">取消精修</button></footer>`)
+  click('aiCancel',async()=>{
+    $('#aiCancel').disabled=true
+    try{await api('jobs/'+key,{method:'DELETE'})}catch(e){toast(e.message)}
+  })
+}
+async function followRefine(key,visible=true){
+  if(visible)refineProgress(key)
+  if(following===key)return
+  following=key
+  try{
+    while(true){
+      const row=await api('jobs/'+key)
+      const phase=$('#aiPhase'),watching=modal.open&&!!phase
+      if(row.error){
+        if(watching)refineFailed(t(row.error),row.detail)
+        else toast(t(row.error))
+        return
+      }
+      if(row.clip){
+        const {summary,cost,complete}=row.clip.assistant
+        if(!watching)return toast(t('AI 精修完成，已保存到「我的招式」'))
+        await load(key,row.clip.video)
+        dialog(complete?'AI 精修完成':'AI 精修提前结束',(complete?'':'<p class="error">'+esc(t(summary))+'</p><p>已保存最后一次求解结果，请对照原片核实。</p>')+
+          (complete?'<p class="summary">'+esc(summary)+'</p>':'')+'<p><span>估计费用</span>&ensp;'+money(cost)+'</p><button class="primary" id="aiDone">查看回放</button>')
+        click('aiDone',()=>modal.close())
+        return
+      }
+      if(watching){
+        phase.textContent=t(row.stage)+' · '+money(row.cost)
+        $('#modal progress').value=row.progress
+      }
+      await new Promise(r=>setTimeout(r,1000))
+    }
+  }finally{
+    following=null
+    updateStatus({...state,refining:null})
+  }
+}
+click('refine',()=>{
+  if(state.refining)return followRefine(state.refining).catch(e=>toast(e.message))
+  if(!state.assistant)return aiSettings(confirmRefine)
+  confirmRefine()
+})
+function confirmRefine(){
+  const source=id
+  dialog('AI 精修',`<p>Claude 会逐帧查看原片、标出可见的绳，再反复求解并核对三维回放。结果另存为新回放。</p>
+    <p>视频画面会发送给 Anthropic，并按用量计入你的 API 账户，达到设定的费用上限后停止。</p>
+    <button class="primary" id="aiStart">开始精修</button><footer><button class="link" id="aiOpen">AI 设置</button></footer>`)
+  click('aiStart',()=>startRefine(source))
+  click('aiOpen',()=>aiSettings(confirmRefine))
 }
 document.addEventListener('click',async event=>{
   const lang=event.target.closest('[data-lang]')?.dataset.lang
@@ -417,25 +531,27 @@ const groupNames=feature=>Object.entries(models?.divisions??{})
   .filter(([,spec])=>spec[feature]).map(([name])=>esc(name)).join(en?', ':'、')
 click('help',()=>{
   dialog('使用指南',`
-    <div class="agent-bar"><button class="link" id="setup">Agent 设置</button><span id="agentStatus"></span></div>
+    <div class="agent-bar"><button class="link" id="setup">AI 设置</button><span id="aiStatus"></span></div>
     ${en?`
     <p><b>Explore the trick</b><br>Drag to rotate, right-drag to pan and scroll to zoom. On touchscreens, pinch or pan with two fingers. Use the frame icon to focus on the hands and the curved arrow to reset.</p>
     <p><b>Mirror practice</b><br>Mirror flips the model, string, trails and finger labels. The video, instructions and exported motion keep their original orientation. Opening another replay resets the mirror.</p>
     <p><b>Slow practice</b><br>Pick a step to jump to it. Use Space to play or pause, arrow keys to step through frames and Loop step to repeat a move.</p>
     <p><b>String length</b><br>For ${groupNames('lengthSolver')}, include string wound on the axle. Left and right follow the original skeleton. Match video shows the reconstructed 3D length and records unexplained slack separately.</p>
     <p><b>${groupNames('freeEnd')} offstring</b><br>Measure from the tied middle finger to the free end. The label shows whether the axle touches the string. Focus on the hands to follow the catch.</p>
+    <p><b>Refine with AI</b><br>Open a replay that has its source video and click Refine with AI in the player bar. Claude traces the string in the video, solves it again and saves a new replay.</p>
     <p><b>Read the replay</b><br>Orange and teal distinguish strings. Only the tied middle finger lights up. Blue dots trace the yo-yo. Check inferred contacts, depth, wraps and axle direction against the video.</p>`:`
   <p><b>观察动作</b><br>拖动旋转，右键拖动平移，滚轮缩放。触屏可双指缩放和平移。点击取景框聚焦双手，点击回转箭头复位。</p>
   <p><b>镜像练习</b><br>点击「镜像」左右翻转模型、球、配重、绳和轨迹。左上角的手指提示跟随模型。原片、步骤和导出数据保持原方向。打开另一条回放时恢复原方向。</p>
   <p><b>慢放练习</b><br>点击步骤跳转，按空格播放或暂停，方向键逐帧查看。开启步骤循环可反复练习一个动作。</p>
   <p><b>绳长设置</b><br>上传 ${groupNames('lengthSolver')} 视频时可填整绳长度，包含轴上卷绕的部分。双绳按原片骨架区分左右手。选择「按画面」时，左上角只显示已还原的三维绳路长度，未确认的余量单独记录。</p>
   <p><b>${groupNames('freeEnd')} 离绳</b><br>上传时会按原片和组别匹配本地标定。整绳长度从系绳中指量到自由端。回放标记了球轴接触时，左上角显示「搭绳」，其余时刻显示「离绳」。点击取景框可同时查看双手、整绳和球。</p>
+  <p><b>AI 精修</b><br>打开带原片的回放，点击播放栏的「AI 精修」。Claude 会对照原片标出绳线并重新求解，结果另存为新回放。</p>
   <p><b>阅读结果</b><br>绳线以橙色显示，只有系绳的中指关节会高亮。左上角按绳序列出系绳和托绳的手指。蓝色虚线是球的历史轨迹。遮挡处的指位、深度、球轴与绕法为估计，可打开原片核对。</p>
 `}
     <p><b>联系作者</b><br><span>可将动作 JSON 和对应视频打包后发至</span> <a href="mailto:${esc(state.email)}">${esc(state.email)}</a>${en?'. ':'。'}<span>请先确认文件中没有需要保密的信息。</span></p>
     <footer><a href="${esc(state.repository)}" target="_blank" rel="noopener">GitHub · v${esc(state.version)}</a><a href="/api/schema" download="yoyo.schema.json">下载 JSON Schema</a><a href="/docs" target="_blank">本地 API 文档</a></footer>`)
   updateStatus(state)
-  click('setup',agentSetup)
+  click('setup',()=>aiSettings())
 })
 
 click('emptyAdd',upload)
@@ -481,7 +597,7 @@ async function init(){
     if(selected&&params.get('view')==='hands')viewer.view('hands')
   }else empty()
   if(key&&!selected)toast(t('未找到指定记录'))
-  if(state.welcome)agentSetup()
+  if(state.welcome)aiSettings()
   let pending
   async function refresh(){
     if(stopping)return

@@ -41,7 +41,7 @@ class Distribution(unittest.TestCase):
 
     def test_offline_bundle_whitelist(self):
         names = {file.relative_to(ROOT).as_posix() for file in package_release.runtime_files()}
-        self.assertTrue({"web/logo.png", "web/sample.mjs", "web/groove.js", "agent/template.md",
+        self.assertTrue({"web/logo.png", "web/sample.mjs", "web/groove.js",
                          "skills/yoyo-analysis/SKILL.md", "LICENSE"} <= names)
         self.assertFalse(any(n.startswith(("data/", ".yoyo/", "scratch/", "replays/")) for n in names))
         self.assertEqual({n for n in names if n.startswith("resources/")},
@@ -53,7 +53,6 @@ class Desktop(unittest.TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(runtime, "STATE", root/".yoyo"))
         self.enterContext(patch.object(runtime, "HOME", root))
-        self.enterContext(patch.object(runtime, "BOOTSTRAP", root/"agent/bootstrap.md"))
         self.enterContext(patch.object(runtime, "FROZEN", True))
         self.enterContext(patch.object(runtime, "CLI", '"mock bin/yoyo"'))
         self.enterContext(patch.object(server, "DATA", root/"data"))
@@ -61,23 +60,12 @@ class Desktop(unittest.TestCase):
         server.DATA.mkdir()
         self.client = TestClient(server.app)
 
-    def test_agent_and_preferences(self):
+    def test_preferences(self):
         self.assertTrue(self.client.get("/api/status").json()["welcome"])
         self.client.post("/api/preferences?language=en&welcomed=true")
-        self.assertFalse(runtime.ready())
-        cfg = runtime.configure("local")
-        self.assertTrue(cfg["ready"])
-        skill = Path(cfg["skill"])
-        self.assertIn(runtime.CLI + " publish", skill.read_text("utf8"))
-        self.assertIn(runtime.CLI + " configure", runtime.BOOTSTRAP.read_text("utf8"))
-        for file in skill.parent.rglob("*.md"):
-            self.assertNotIn("node yoyo.mjs", file.read_text("utf8"))
         status = self.client.get("/api/status").json()
-        self.assertTrue(status["ready"])
         self.assertFalse(status["welcome"])
         self.assertEqual(status["language"], "en")
-        skill.unlink()
-        self.assertFalse(runtime.ready())
 
     def test_examples_are_normal_and_seeded_once(self):
         server.seed_examples()

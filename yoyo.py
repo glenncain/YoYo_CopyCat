@@ -36,10 +36,12 @@ def parser():
     if not runtime.FROZEN:
         from scripts.export_panorama import add_arguments
         add_arguments(sub.add_parser("panorama", help="导出三维回放的 360° 全景视频"))
-    setup = sub.add_parser("configure")
-    setup.add_argument("--agent", choices=("codex", "claude", "local"), required=True)
-    setup.add_argument("--workspace", type=Path)
-    setup.add_argument("--skills-dir", type=Path)
+    refine = sub.add_parser("refine", help="用 Claude API 分析原片并生成回放，画面会发送给 Anthropic")
+    refine.add_argument("video", type=Path)
+    refine.add_argument("-d", "--division", choices=DIVISIONS, required=True)
+    refine.add_argument("-o", "--output", type=Path, required=True)
+    refine.add_argument("--budget", type=float, help="费用上限（美元），省略时用 AI 设置")
+    refine.add_argument("--language", choices=("zh", "en"), default="zh")
     publish = sub.add_parser("publish")
     publish.add_argument("--video", type=Path, required=True)
     publish.add_argument("--motion", type=Path, required=True)
@@ -127,6 +129,26 @@ def parser():
     return p
 
 
+def refine(args):
+    from copycat.assistant import settings
+    from copycat.assistant.loop import refine as assist
+    if args.output.exists():
+        raise ValueError(f"输出文件已存在，请使用新路径 {args.output}")
+    cfg = settings.load()
+    budget = cfg["budget"] if args.budget is None else args.budget
+    if not budget > 0:
+        raise ValueError("费用上限须大于 0")
+    scratch = runtime.workspace() / "scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+
+    def report(progress, stage, cost):
+        print(f"{progress}% {stage} ${cost:.2f}", file=sys.stderr)
+    result = assist(args.video, args.division, Path(tempfile.mkdtemp(dir=scratch, prefix="refine-")), key=cfg["key"],
+                    model=cfg["model"], budget=budget, language=args.language, report=report)
+    emit(motion_json(result.pop("clip")), args.output)
+    emit(result)
+
+
 def run(args):
     command = args.command
     if command == "start":
@@ -141,8 +163,8 @@ def run(args):
         path = runtime.workspace() / "scratch"
         path.mkdir(parents=True, exist_ok=True)
         return print(Path(tempfile.mkdtemp(dir=path, prefix="run-")).as_posix())
-    if command == "configure":
-        return emit(runtime.configure(args.agent, args.workspace, args.skills_dir))
+    if command == "refine":
+        return refine(args)
     if command == "status":
         return emit(runtime.status())
     if command == "publish":
@@ -151,7 +173,8 @@ def run(args):
         from copycat.analysis.observe import prepare
         if args.candidates != (args.division is not None):
             raise ValueError("--candidates 和 -d 必须同时使用")
-        return prepare(args.video, args.output, division=args.division)
+        prepare(args.video, args.output, division=args.division)
+        return
     if command == "diagnose":
         from copycat.checks.diagnostics import diagnose
         if args.report.exists():

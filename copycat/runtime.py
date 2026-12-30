@@ -14,7 +14,6 @@ FROZEN = getattr(sys, "frozen", False)
 HOME = Path(sys.executable).resolve().parent if FROZEN else ROOT
 STATE = HOME / ".yoyo"
 EXAMPLES = ROOT / "resources/examples"
-BOOTSTRAP = HOME / "agent/bootstrap.md"
 CLI = f'"{Path(sys.executable).resolve().as_posix()}"' if FROZEN else f'node "{(ROOT / "yoyo.mjs").as_posix()}"'
 
 
@@ -42,23 +41,7 @@ def store(name, data):
 
 
 def workspace():
-    return Path(read("agent.json").get("workspace", HOME / "workspace" if FROZEN else ROOT))
-
-
-def bootstrap():
-    text = (ROOT / "agent/template.md").read_text("utf8")
-    write(BOOTSTRAP, text.replace("{cli}", CLI).replace("{version}", VERSION)
-          .replace("{workspace}", workspace().as_posix()).replace("{config}", STATE.as_posix()))
-
-
-def ready():
-    cfg = read("agent.json")
-    if cfg.get("version") != VERSION or cfg.get("cli") != CLI:
-        return False
-    skill = Path(cfg["skill"])
-    marker = skill.parent / ".copycat"
-    return (skill.is_file() and Path(cfg["workspace"]).is_dir()
-            and marker.is_file() and marker.read_text("utf8") == CLI)
+    return HOME / "workspace" if FROZEN else ROOT
 
 
 def active_session():
@@ -100,36 +83,7 @@ def status():
         valid = True
     return dict(version=VERSION, cli=CLI, config=str(STATE), workspace=str(workspace()),
                 running=bool(session), url=session.get("url"), tray=session.get("tray", False),
-                ready=ready(), model=model, modelValid=valid, skill=read("agent.json").get("skill"))
-
-
-def configure(agent, folder=None, skills_dir=None):
-    weights()
-    work = (folder or workspace()).expanduser().resolve()
-    if not FROZEN and work != ROOT:
-        raise ValueError("Source builds use the project directory as workspace")
-    base = {"codex": Path.home()/".agents/skills", "claude": Path.home()/".claude/skills",
-            "local": HOME/"agent/skills"}[agent]
-    dest = (skills_dir or base).expanduser().resolve() / "yoyo-analysis"
-    if dest.exists() and (not (dest / ".copycat").is_file() or (dest / ".copycat").read_text("utf8") != CLI):
-        raise ValueError(f"Unmanaged skill at {dest}. Use --agent local or --skills-dir.")
-    for subdir in ("scratch", "replays"):
-        (work / subdir).mkdir(parents=True, exist_ok=True)
-    source = ROOT / "skills/yoyo-analysis"
-    for path in sorted(source.rglob("*")):
-        if path.suffix not in (".md", ".yaml"):
-            continue
-        text = path.read_text("utf8").replace("node yoyo.mjs", CLI)
-        if path.name == "SKILL.md":
-            text = text.replace("# 悠悠球招式分析", f"# 悠悠球招式分析\n\n工作目录为 `{work.as_posix()}`。"
-                                f" CLI {VERSION}，参数数组中的程序路径去掉外层引号。"
-                                f" 只读资源目录为 `{ROOT.as_posix()}`，工作台记录在 `{(HOME/'data').as_posix()}`。")
-        write(dest / path.relative_to(source), text)
-    write(dest / ".copycat", CLI)
-    store("agent.json", dict(version=VERSION, cli=CLI, agent=agent, workspace=str(work),
-                             skill=str(dest / "SKILL.md")))
-    bootstrap()
-    return status()
+                model=model, modelValid=valid)
 
 
 def publish(video, motion):

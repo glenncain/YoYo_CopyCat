@@ -636,9 +636,17 @@ def annotation_candidates(data, division):
     return draft
 
 
+def calibrated(data, division, marks):
+    """Solve one calibration. The pixel tracks can be reused by later revisions of it."""
+    from copycat.analysis.calibration import reconstructed
+    frames,steps = reconstructed(data.points,data.scores,data.times,marks)
+    return Motion(version="yoyo/4",source="agent",division=division,name=marks["name"],
+                  frames=frames,duration=data.plan.time(len(data.times)),fps=data.plan.fps,steps=steps)
+
+
 def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
             calibration=None, hypothesis=None, automatic=True, length_mode=None, cord_lengths=None):
-    from copycat.analysis.calibration import lookup, reconstructed
+    from copycat.analysis.calibration import lookup
     validate_options(division, length_mode, cord_lengths)
     spec_marks = lookup(file, division, calibration, hypothesis=hypothesis, length_mode=length_mode,
                         cord_lengths=cord_lengths) if automatic or calibration else None
@@ -646,10 +654,7 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
     plan = data.plan
     report(92)
     if spec_marks is not None:
-        frames,steps = reconstructed(data.points,data.scores,data.times,spec_marks)
-        return Motion(version="yoyo/4",source="agent",division=division,name=spec_marks["name"],
-                      frames=frames,duration=plan.time(len(data.times)),fps=plan.fps,
-                      steps=steps)
+        return calibrated(data, division, spec_marks)
     frames = lift(data.points,data.scores,data.paths,data.spans,data.times,division,data.grip,data.rays,
                   length_mode=length_mode,cord_lengths=cord_lengths,exposures=data.exposures)
     return Motion(version="yoyo/4",source="estimate",division=division,name=name[:120],

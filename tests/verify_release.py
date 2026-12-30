@@ -29,8 +29,8 @@ def verify(installer, scratch, inno=False):
         if run("--version") != version:
             raise ValueError("Version mismatch")
         run("models", "--check")
-        cfg = json.loads(run("configure", "--agent", "local"))
-        if not cfg["ready"] or not cfg["modelValid"] or not Path(cfg["skill"]).is_file():
+        cfg = json.loads(run("status"))
+        if not cfg["modelValid"]:
             raise ValueError(cfg)
         work = Path(run("scratch"))
         if not work.is_relative_to(Path(cfg["workspace"]) / "scratch"):
@@ -57,8 +57,8 @@ def verify(installer, scratch, inno=False):
             rows = get("clips")
             if [r["division"] for r in rows] != list(get("models")["divisions"]):
                 raise ValueError(rows)
-            if not get("status")["ready"]:
-                raise ValueError("Agent status did not propagate")
+            if set(get("assistant")["models"]) != {"claude-opus-5-6", "claude-sonnet-5-6"}:
+                raise ValueError("Assistant settings unavailable")
             row = rows[0]
             video = home / "data/assets" / row["assetId"] / "input.video"
             motion = home / "data" / row["id"] / "motion.json"
@@ -71,7 +71,7 @@ def verify(installer, scratch, inno=False):
             result = json.loads(run("publish", "--video", video, "--motion", motion))
             if not result["video"] or result != dict(get("clips")[0], url=result["url"]):
                 raise ValueError(result)
-            print("Installation, single instance, model, Agent, analysis, review and publication passed")
+            print("Installation, single instance, model, assistant settings, analysis, review and publication passed")
             if json.loads(run("stop"))["running"] or service.wait(timeout=30) or session.exists():
                 raise ValueError("Shutdown failed")
             if json.loads(run("stop"))["running"]:
@@ -83,13 +83,13 @@ def verify(installer, scratch, inno=False):
         sentinel = work / "preserve.txt"
         sentinel.touch()
         subprocess.run(install, check=True)
-        if not sentinel.exists() or not motion.exists() or not json.loads(run("status"))["ready"]:
+        if not sentinel.exists() or not motion.exists():
             raise ValueError("Upgrade did not preserve state")
         print("Reinstall preserved data, workspace and configuration")
         if inno:
             uninstaller, = home.glob("unins*" + cli.suffix)
             subprocess.run([uninstaller, *silent], check=True)
-            if cli.exists() or not sentinel.exists() or not motion.exists() or not Path(cfg["skill"]).exists():
+            if cli.exists() or not sentinel.exists() or not motion.exists():
                 raise ValueError("Uninstall failed to preserve user files")
             print("Uninstall removed program files and preserved user files")
 

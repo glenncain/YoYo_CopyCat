@@ -9,7 +9,7 @@ from copycat.analysis.cups import cup_pair
 from copycat.motion import RIG
 
 
-def prepare(video, output, *, division=None):
+def prepare(video, output, *, division=None, report=lambda n:None):
     rows = []
 
     def save(i, image):
@@ -22,9 +22,10 @@ def prepare(video, output, *, division=None):
 
     digest = file_digest(video)
     output.mkdir(parents=True, exist_ok=False)
+    data = None
     if division is not None:
         from copycat.analysis.analyze import annotation_candidates, extract_pixels
-        data = extract_pixels(video,division,save_frame=save)
+        data = extract_pixels(video,division,report,save_frame=save)
         plan = data.plan
         draft = dict(sha256=digest, fps=plan.fps, **annotation_candidates(data,division))
         (output/"candidates.json").write_text(json.dumps(draft,allow_nan=False),encoding="utf8")
@@ -48,3 +49,4 @@ def prepare(video, output, *, division=None):
     spec = dict(sha256=digest, fps=plan.fps, observations=rows)
     (output/"observations.json").write_text(json.dumps(spec, indent=2), encoding="utf8")
     print(f"{len(rows)} frames, stride {plan.stride}, {plan.fps:g} fps")
+    return data

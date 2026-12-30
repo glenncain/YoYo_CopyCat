@@ -2,7 +2,9 @@
 
 English | [简体中文](README_zh.md)
 
-Turn a yo-yo practice video into a 3D replay you can rotate, slow down and compare frame by frame. Supports 1A–5A. Analysis and storage stay on your machine.
+Turn a yo-yo practice video into a 3D replay you can rotate, slow down and compare frame by frame. Supports 1A–5A. Tracking and storage stay on your machine. The optional AI refinement sends video frames to Anthropic with your own API key.
+
+This is a modified version of [YoYo CopyCat by Evan Zhong](https://github.com/EvannZhongg/YoYo_CopyCat). It replaces the external Agent with a built-in Claude assistant.
 
 ![Hajime Sakauchi demo (2A) in the workbench](docs/demo.gif)
 
@@ -15,14 +17,14 @@ Turn a yo-yo practice video into a 3D replay you can rotate, slow down and compa
 - **Practice tools**: free rotation and zoom, preset views, mirror mode for opposite-handed practice, step breakdown, step looping, 0.25×–2× speed and frame stepping.
 - **Original video comparison**: the source video overlay stays frame-synchronized with the 3D replay.
 - **1A–5A**: dual-string 2A and 3A with wrist wraps and finger returns, 4A off-string, 5A counterweight, body wraps and axle calibration.
-- **Agent workflow**: hand the bundled CLI and Skill to a local Agent; it observes, calibrates, validates and publishes the final replay to the workbench.
-- **Runs locally**. The Windows x64 installer bundles the model, runtime, player and CLI. Your videos and replays stay on your computer.
+- **Built-in AI refinement**: enter a Claude API key and the workbench asks Claude to look at the source frames, calibrate the string route, run the solver and save a new replay. The rules come from the bundled [yoyo-analysis](skills/yoyo-analysis/SKILL.md) Skill, so no separate Agent is needed.
+- **Runs locally**. The Windows x64 installer bundles the model, runtime, player and CLI. Videos and replays are stored on your computer. Nothing is sent to Anthropic unless you start an AI refinement.
 
 ## Getting started
 
-Download the Windows x64 installer from [GitHub Releases](https://github.com/EvannZhongg/YoYo_CopyCat/releases/latest), install it in a writable folder and launch YoYo CopyCat. It runs the local service in the system tray and opens the workbench in your browser. Data lives in `data/`, the Agent workspace defaults to `workspace/` and local state is in `.yoyo/` inside the install folder; choose a folder only you can access.
+Run from source as described in [Local development](#local-development), or [build an installer](docs/development.md#原生安装包). Installers published by the original project do not include the built-in AI. The installed app runs the local service in the system tray and opens the workbench in your browser. Data lives in `data/`, working files in `workspace/` and local state, including your API key, in `.yoyo/` inside the install folder; choose a folder only you can access.
 
-The first launch loads five editable real replays and shows the Agent guide. Copy the prompt to your local Agent to check the version and models, configure the workspace and install the [yoyo-analysis](skills/yoyo-analysis/SKILL.md) Skill. The interface defaults to Chinese; switch languages with ZH / EN in the top-right and reopen the guide any time from "Guide". Check for updates from the tray menu or the download icon in the top-right.
+The first launch loads five editable real replays and opens "AI settings", where you can add a Claude API key or skip straight to practicing. The interface defaults to Chinese; switch languages with ZH / EN in the top-right and reopen the settings any time from "Guide". Check for updates from the tray menu or the download icon in the top-right.
 
 ## Local development
 
@@ -55,7 +57,7 @@ For a 360° preview or a spherical MP4 export from a replay JSON, see the [sourc
 1. Click "Upload video" and choose a division. The video is analyzed in its decoded orientation. Limits: 120 seconds and 256 MB. A fixed front-facing camera with both hands, yo-yos and strings in frame works best. Optionally enter the total string length in meters, including the part wound on the axle; for 2A and 3A the right and left strings can be set separately. See [Rope length and straight strands](docs/rope-reconstruction.md) for the length modes.
 2. Click steps to jump, or loop the current step. Space plays or pauses, the arrow keys step frame by frame, drag to rotate and scroll to zoom. Turn on "Video" to compare hand positions and string routes with the source video.
 3. Click "Mirror" to flip the 3D model, yo-yos, strings, counterweight and trails left to right. Contact labels follow the model; step text, the source video and exported data keep their original orientation. Opening another replay resets mirror mode.
-4. Open "My tricks" to filter by division and switch replays. Click outside the dialog to close it. Use the pencil to rename a trick, Enter to save and Esc to cancel. Export the current trick as JSON, or import Agent JSON as a new revision from "Upload video". Uploaded videos and replays are stored in `data/`.
+4. Open "My tricks" to filter by division and switch replays. Click outside the dialog to close it. Use the pencil to rename a trick, Enter to save and Esc to cancel. Export the current trick as JSON, or import a motion JSON as a new revision from "Upload video". Uploaded videos and replays are stored in `data/`.
 5. Deleting asks you to confirm the name and cannot be undone. Local video copies and previews are cleared only when the last reference is removed. Deleting the current replay opens the next available record. The five seeded replays can also be renamed or deleted and are not restored automatically.
 
 Turn off "Body" in "Display" to look at the hands, yo-yos and strings alone.

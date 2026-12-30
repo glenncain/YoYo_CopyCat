@@ -259,25 +259,41 @@ node yoyo.mjs quality before.json after.json
 
 ### 本机运行
 
-`node yoyo.mjs start` 自动构建缺失或过期的页面。服务绑定回环地址，默认由系统分配端口。自动化可用 `node yoyo.mjs start --no-browser`，也可指定 `--port`。服务按安装目录加锁。仅同一安装目录下的 CLI 使用该目录的 `.yoyo/service.json` 获取端口和临时令牌。窗口中的提示仅提供引导文档路径。不要将该目录写入日志或反馈包。
+`node yoyo.mjs start` 自动构建缺失或过期的页面。服务绑定回环地址，默认由系统分配端口。自动化可用 `node yoyo.mjs start --no-browser`，也可指定 `--port`。服务按安装目录加锁。仅同一安装目录下的 CLI 使用该目录的 `.yoyo/service.json` 获取端口和临时令牌。`.yoyo/assistant.json` 保存 API Key，未加密。不要将该目录写入日志或反馈包。
 
 `resources/examples/` 按清单中的组别各存一对原片与动作。只在首次启动导入，创建普通记录并复用相同摘要的视频。删除全部后工作台显示空状态。更换资源时保留原片摘要对应的标定并同步 `web/lessons.json`。不要从用户的 `data/` 批量收集素材。
 
 仓库只跟踪与发行样例和仓库回归视频匹配的标定工程。其他 `calibrations/<原片 SHA-256>/` 目录默认只保存在本机，仍可按摘要自动匹配。更换发行样例时同步纳入对应标定，并检查旧标定是否仍被测试或文档使用。
 
-### 配置与发布
+### 内置 AI 精修
 
-安装版的可执行文件不带参数时启动工作台，带参数时执行同一 CLI。首次启动生成 `agent/bootstrap.md`。按引导执行版本检查、`status` 和一条 `configure` 命令。默认 Codex 安装到用户目录下的 `.agents/skills/`，Claude Code 安装到 `.claude/skills/`，其他平台用 `local` 写入安装目录的 `agent/skills/` 并读取返回的 Skill 路径。可用 `--skills-dir` 指定 Skill 父目录，安装版用 `--workspace` 指定工作区。不会覆盖其他来源的同名 Skill。
+`copycat/assistant/` 直接调用 Claude API，不依赖外部 Agent：
+
+- `settings.py` 读写密钥、模型和单条视频费用上限。接口只返回密钥末四位。
+- `guide.py` 从 `skills/yoyo-analysis/` 读取规则拼成系统提示，其余参考页由 `read_guide` 按需读取。规则只在 Skill 中维护，不要在提示里另写一份。
+- `workbench.py` 把观察、标定、求解和复核包装为工具，每个工具都校验输入。
+- `loop.py` 维护对话、费用、取消和提前结束。达到上限时保留最近一次通过求解的结果，并标为未完成复核。
+
+精修只接受 30 秒以内的视频，并另存为新回放，原记录不变。界面使用 `/api/assistant` 和 `/api/clips/{id}/refine`，命令行使用：
+
+```text
+node yoyo.mjs refine practice.mp4 -d 1A -o replays/practice/final.json --budget 5
+```
+
+费用按 `settings.py` 中的单价估算，以 Anthropic 账单为准。测试使用 `tests/fake_claude.py`，不访问网络，也不能证明真实模型的还原质量。
+
+### 发布
+
+安装版的可执行文件不带参数时启动工作台，带参数时执行同一 CLI。
 
 源码测试时可执行以下命令，最后一条会向当前工作台写入新记录，须替换为实际原片与已验收的最终动作。
 
 ```text
 node yoyo.mjs status
-node yoyo.mjs configure --agent local
 node yoyo.mjs publish --video practice.mp4 --motion replays/practice/final.json
 ```
 
-安装时 CLI 将 Skill 及所有参考页中的源码前缀改为本机绝对调用路径，写入资源、数据和工作区位置。按 Skill 先在工作区内完成观察、求解、校验与复核。发布调用 `POST /api/publish`，服务在读取 multipart 前检查 Bearer 令牌，再验证动作协议、视频采样时长和预览生成。通过后新建记录，返回 ID 和本次会话链接。结构和时长校验不能证明实际绳路正确，几何与原片复核由 Skill 在发布前完成。工作台空闲时自动打开新结果。
+命令行分析按 [Skill](../skills/yoyo-analysis/SKILL.md) 先在工作区内完成观察、求解、校验与复核。发布调用 `POST /api/publish`，服务在读取 multipart 前检查 Bearer 令牌，再验证动作协议、视频采样时长和预览生成。通过后新建记录，返回 ID 和本次会话链接。结构和时长校验不能证明实际绳路正确，几何与原片复核由 Skill 在发布前完成。工作台空闲时自动打开新结果。
 
 ### 原生安装包
 

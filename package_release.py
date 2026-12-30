@@ -12,11 +12,10 @@ from copycat.runtime import PACKAGE, VERSION
 
 
 def runtime_files():
-    for name in ("LICENSE", "package.json", "models/manifest.json", "agent/template.md",
+    for name in ("LICENSE", "package.json", "models/manifest.json",
                  "web/logo.png", "web/sample.mjs", "web/contact.js", "web/cord.js", "web/groove.js", "dist/index.html"):
         yield ROOT / name
-    for pattern in ("skills/yoyo-analysis/**/*.md", "skills/yoyo-analysis/agents/*.yaml",
-                    "dist/assets/*"):
+    for pattern in ("skills/yoyo-analysis/**/*.md", "dist/assets/*"):
         yield from sorted(ROOT.glob(pattern))
     for division in DIVISIONS:
         motion = ROOT / f"resources/examples/{division}.json"
@@ -55,7 +54,7 @@ def package(output, target, node, suffix, iscc=None, architecture=None):
                 logo.save(work / "logo.ico", sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
             desktop = ["--icon", str(work / "logo.ico"), "--hide-console", "hide-early"]
         run([*options, *desktop, "--distpath", str(work / "dist"), "--onedir", "--name", "yoyo",
-             "--collect-submodules", "pystray",
+             "--collect-submodules", "pystray", "--collect-submodules", "anthropic",
              "--collect-all", "imageio_ffmpeg", "--collect-binaries", "onnxruntime",
              "--add-data", f"{work/'target.txt'}:.", "--add-data", f"{node}:runtime",
              *data, str(ROOT / "yoyo.py")])

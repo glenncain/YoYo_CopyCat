@@ -13,15 +13,17 @@ from threading import Thread
 from filelock import FileLock, Timeout
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
-from typing import Annotated
+from threading import Event, Lock
+from typing import Annotated, Literal
 
 from copycat import assets, runtime, tray, updates
+from copycat.assistant import settings
 import imageio_ffmpeg
 from fastapi import Request, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import Field, SecretStr
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from copycat.motion import CATALOG, ROOT, Division, LengthMode, MotionFile, MotionName, Record, motion_json
 
@@ -31,12 +33,21 @@ app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1",
 DATA = runtime.HOME / "data"
 DATA.mkdir(exist_ok=True)
 queue = ThreadPoolExecutor(1)
+# A refinement mostly waits for the API, so it must not hold up local analysis.
+assistant_queue = ThreadPoolExecutor(1)
 jobs = {}
+cancellations = {}
 library_lock = Lock()
 
 
 class RenameClip(Record):
     name: MotionName
+
+
+class AssistantSettings(Record):
+    key: SecretStr | None = Field(None, max_length=400)
+    model: Literal[tuple(settings.MODELS)] | None = None
+    budget: float | None = Field(None, ge=settings.BUDGET_RANGE[0], le=settings.BUDGET_RANGE[1])
 
 
 def replace_json(file, data):
@@ -54,7 +65,7 @@ def folder(key):
         raise HTTPException(404,"记录不存在")
     return DATA/key
 
-def save(key, clip, *, asset_id=None, parent=None):
+def save(key, clip, *, asset_id=None, parent=None, assistant=None):
     path = folder(key)
     path.mkdir(exist_ok=True)
     (path/"motion.json").write_text(motion_json(clip),encoding="utf8")
@@ -65,6 +76,8 @@ def save(key, clip, *, asset_id=None, parent=None):
         metadata["assetId"] = asset_id
     if parent:
         metadata["parentId"] = parent
+    if assistant:
+        metadata["assistant"] = assistant
     replace_json(path/"meta.json", metadata)
     return metadata
 
@@ -217,6 +230,102 @@ def upload(
                  length_mode=length_mode, cord_lengths=cord_lengths)
     return dict(id=key)
 
+@app.get("/api/assistant")
+def assistant_settings():
+    return settings.public()
+
+
+@app.put("/api/assistant")
+def save_assistant(change: AssistantSettings):
+    from copycat.assistant.loop import AssistantError, verify
+    current = settings.load()
+    key = change.key.get_secret_value().strip() if change.key else ""
+    model = change.model or current["model"]
+    if (key or current["key"]) and (key or model != current["model"]):
+        try:
+            verify(key or current["key"], model)
+        except AssistantError as error:
+            raise HTTPException(422, str(error)) from error
+    with library_lock:
+        settings.save(key=key or None, model=change.model, budget=change.budget)
+    return settings.public()
+
+
+@app.delete("/api/assistant/key")
+def forget_assistant_key():
+    with library_lock:
+        settings.forget()
+    return settings.public()
+
+
+def run_assistant(key, original, division, name, cfg, language):
+    path = folder(key)
+    cancelled = cancellations[key].is_set
+    try:
+        from copycat.assistant.loop import AssistantError, refine
+
+        def report(**state):
+            jobs[key] = dict(state, assistant=True)
+        with TemporaryDirectory(dir=path, prefix="work-", ignore_cleanup_errors=True) as work:
+            result = refine(path/"input.video", division, Path(work), key=cfg["key"], model=cfg["model"],
+                            budget=cfg["budget"], language=language, report=report, cancelled=cancelled)
+        clip = result.pop("clip").model_copy(update={"name": name})
+        with library_lock:
+            # Registering again restores the source if every other replay of it was deleted meanwhile.
+            asset_id = assets.register(path)
+            parent = original if (folder(original)/"meta.json").is_file() else None
+            save(key, clip, asset_id=asset_id, parent=parent, assistant=result)
+        for file in ("input.video", "preview.mp4"):
+            (path/file).unlink(missing_ok=True)
+        jobs.pop(key, None)
+    except Exception as exc:
+        known = isinstance(exc, ValueError)
+        if not known:
+            logging.exception("Assistant failed")
+        jobs[key] = dict(error=str(exc) if known else "AI 精修失败，请查看本地日志",
+                         detail=getattr(exc, "detail", None))
+        shutil.rmtree(path, ignore_errors=True)
+    finally:
+        cancellations.pop(key, None)
+
+
+@app.post("/api/clips/{original}/refine", status_code=202)
+def refine_clip(original: str):
+    cfg = settings.load()
+    if not cfg["key"]:
+        raise HTTPException(409, "请先在 AI 设置中填写 Claude API Key")
+    source = folder(original)
+    with library_lock:
+        if cancellations:
+            raise HTTPException(409, "已有 AI 精修在进行，请等待完成或先取消")
+        if not (source/"meta.json").is_file():
+            raise HTTPException(404, "记录不存在")
+        metadata = json.loads((source/"meta.json").read_bytes())
+        media = assets.directory(DATA, metadata["assetId"]) if metadata.get("assetId") else None
+        if not media or not (media/"input.video").is_file():
+            raise HTTPException(404, "未找到视频")
+        key = uuid.uuid4().hex
+        path = folder(key)
+        path.mkdir()
+        for file in ("input.video", "preview.mp4"):
+            if (media/file).is_file():
+                shutil.copyfile(media/file, path/file)
+        jobs[key] = dict(progress=0, stage="等待解析", cost=0, assistant=True)
+        cancellations[key] = Event()
+    language = runtime.read("preferences.json").get("language", "zh")
+    assistant_queue.submit(run_assistant, key, original, metadata["division"], metadata["name"], cfg, language)
+    return dict(id=key)
+
+
+@app.delete("/api/jobs/{key}", status_code=202)
+def cancel_job(key: str):
+    event = cancellations.get(key)
+    if not event:
+        raise HTTPException(404, "未找到任务")
+    event.set()
+    return dict(id=key)
+
+
 @app.post("/api/clips")
 def submit(clip:MotionFile,original:str|None=None):
     clip = clip.expanded
@@ -288,7 +397,7 @@ async def local_only(request: Request, call_next):
 @app.get("/api/status")
 def status():
     prefs = runtime.read("preferences.json")
-    return dict(version=runtime.VERSION, bootstrap=str(runtime.BOOTSTRAP), ready=runtime.ready(),
+    return dict(version=runtime.VERSION, assistant=settings.public()["configured"], refining=next(iter(cancellations), None),
                 welcome=not prefs.get("welcomed"), language=prefs.get("language", "zh"),
                 update=latest and latest["version"], published=published,
                 repository=runtime.PACKAGE["repository"], email=runtime.PACKAGE["author"]["email"])
@@ -396,7 +505,6 @@ def start(port, open_browser, use_tray=False):
     session = runtime.STATE / "service.json"
     try:
         session.unlink(missing_ok=True)
-        runtime.bootstrap()
         seed_examples()
         with socket.create_server(("127.0.0.1", port)) as sock:
             port = sock.getsockname()[1]
@@ -431,7 +539,10 @@ def start(port, open_browser, use_tray=False):
                 try:
                     server.run(sockets=[sock])
                 finally:
+                    for event in list(cancellations.values()):
+                        event.set()
                     queue.shutdown(wait=True)
+                    assistant_queue.shutdown(wait=True)
 
             tray.run(icon, serve, stop)
     finally:
