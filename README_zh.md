@@ -70,11 +70,14 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 分层标定的按画面模式会检查绳股怎样接近或离开手指，并在搭脱附近抑制未解释绳长突变。复核时可在 `fingerTimeline.events` 查看自由股间隙和长度变化。间隙小仍需对照原片确认是哪一股搭上手指。
 
-## 用 Agent 分析
+## AI 精修
 
-在首次引导或「使用指南」中完成配置，加载 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)。中间结果放在工作区的 `scratch/` 或 `replays/`。通过校验与复核后，Agent 用 `publish` 直接发布原片和最终动作，无需再次确认。工作台空闲时会切换到新回放。
+1. 打开「使用指南」，填写自己的 Claude API Key，并设置单条视频的费用上限。
+2. 打开带原片的回放并点击「AI 精修」，或在上传时勾选解析后精修。视频最长 30 秒。
+3. Claude 会查看画面、标定绳路、运行求解器并复核结果。期间可以继续练习，也可随时取消。
+4. 结果另存为新回放，原回放保留。若先达到费用上限，会保存最近一次求解的版本，并标为未完成。
 
-> 使用 $yoyo-analysis 分析 practice.mp4，1A。
+规则取自随包的 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)，由应用直接读取，无需在其他 Agent 中安装或配置。画面会发送给 Anthropic，费用计入你的 API 账户。命令行用法见[开发与打包](docs/development.md#内置-ai-精修)。
 
 ## 文档
 

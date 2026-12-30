@@ -70,11 +70,14 @@ All five divisions use one `yoyo-calibration/2` project. Each cord has its own t
 
 Adaptive reconstruction from a layered calibration checks how a strand approaches or leaves a finger and limits abrupt changes in unexplained length around the event. In a review report, inspect `fingerTimeline.events` for the free strand gap and length changes. A small gap alone cannot confirm which strand the finger caught.
 
-## Analyze with an Agent
+## Refine with AI
 
-Configure the Agent from the first-run guide or "Guide" to load the [yoyo-analysis](skills/yoyo-analysis/SKILL.md) Skill. Keep intermediate results in the workspace `scratch/` or `replays/`. After validation and review, the Agent publishes the source video and final motion with `publish`; the workbench switches to the new replay when idle.
+1. Open "Guide", add your own Claude API key and set a spending limit per video.
+2. Open a replay that has its source video and click "Refine with AI", or tick "Refine with AI after analysis" when uploading. Videos can be up to 30 seconds.
+3. Claude looks at the frames, calibrates the string route, runs the solver and reviews the result. You can keep practicing or cancel at any time.
+4. The result is saved as a new replay and the existing one is kept. If the spending limit is reached first, the last solved version is saved and marked as unfinished.
 
-> Use $yoyo-analysis to analyze practice.mp4, 1A.
+The rules come from the bundled [yoyo-analysis](skills/yoyo-analysis/SKILL.md) Skill, which the app reads directly. There is nothing to install or configure in another agent. Frames are sent to Anthropic and usage is billed to your API account. To run it from the command line, see [Development and packaging](docs/development.md#内置-ai-精修).
 
 ## Documentation
 
