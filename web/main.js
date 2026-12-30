@@ -488,7 +488,7 @@ document.addEventListener('click',async event=>{
 })
 let stopping=false
 click('quit',()=>{
-  dialog('退出 YoYo CopyCat',`
+  dialog('退出 YoYo CopyCat AI',`
     <p>退出会停止本地服务，正在解析的任务会先完成。只关闭网页可让服务继续运行。</p>
     <footer><button id="cancelQuit">取消</button><button id="confirmQuit" class="primary">退出</button></footer>`)
   click('cancelQuit',()=>modal.close())
@@ -496,7 +496,7 @@ click('quit',()=>{
     try{
       await api('stop',{method:'POST',headers:{'X-YoYo-Action':'stop'}})
       stopping=true
-      dialog('正在退出','<p>可以关闭此标签页。下次使用时请重新启动 YoYo CopyCat。</p>')
+      dialog('正在退出','<p>可以关闭此标签页。下次使用时请重新启动 YoYo CopyCat AI。</p>')
       $('#close').hidden=true
       modal.oncancel=event=>event.preventDefault()
     }catch{toast(t('本地服务暂时不可用'))}

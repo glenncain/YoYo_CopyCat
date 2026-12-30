@@ -41,7 +41,7 @@ def create(url, quit_app, check_updates):
     )
     with Image.open(runtime.ROOT / "web/logo.png") as image:
         image.thumbnail((128, 128), Image.Resampling.LANCZOS)
-        return Icon("YoYo CopyCat", image.convert("RGBA"), f"YoYo CopyCat {runtime.VERSION}", menu)
+        return Icon(runtime.PRODUCT, image.convert("RGBA"), f"{runtime.PRODUCT} {runtime.VERSION}", menu)
 
 
 def run(icon, serve, quit_app):

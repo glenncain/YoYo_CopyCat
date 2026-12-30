@@ -1,0 +1,58 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [built-in-ai]
+    paths: ['.github/workflows/windows-installer.yml', 'package.json', 'installer.iss', 'package_release.py',
+            'requirements*.txt', 'copycat/**', 'web/**', 'skills/**', '*.py', 'yoyo.mjs']
+permissions:
+  contents: read
+concurrency:
+  group: windows-installer
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install uv and Inno Setup
+        shell: pwsh
+        run: |
+          pip install uv==0.11.32
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          curl.exe -fsSL --retry 3 -o $setup https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+          if ((Get-FileHash $setup).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Inno Setup checksum mismatch' }
+          $folder = "$env:RUNNER_TEMP\inno"
+          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$folder"
+          if (!(Test-Path "$folder\ISCC.exe")) { throw 'ISCC missing' }
+          "ISCC=$folder\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Download the body-tracking model
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtmw/onnx_sdk/rtmw-dw-l-m_simcc-cocktail14_270e-256x192_20231122.zip
+          node yoyo.mjs setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node yoyo.mjs models --check
+          exit $LASTEXITCODE
+      - name: Build
+        run: node yoyo.mjs package
+      - name: Install, run and uninstall it
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release\*-Setup.exe
+          node yoyo.mjs verify-package $setup.FullName
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: YoYo-CopyCat-AI-Windows-installer
+          path: release/*
+          if-no-files-found: error
+          compression-level: 0

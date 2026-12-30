@@ -8,7 +8,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 from copycat.assets import digest
 from copycat.motion import ROOT, DIVISIONS, MotionFile, weights
-from copycat.runtime import PACKAGE, VERSION
+from copycat.runtime import PACKAGE, PRODUCT, VERSION, setup_name
 
 
 def runtime_files():
@@ -34,7 +34,7 @@ def runtime_files():
 
 def package(output, target, node, suffix, iscc=None, architecture=None):
     from PyInstaller.__main__ import run
-    name = f"YoYo-CopyCat-{VERSION}-{target}-Setup"
+    name = setup_name(VERSION, target)
     output.mkdir(parents=True, exist_ok=True)
     setup = output / (name + suffix)
     if setup.exists():
@@ -60,10 +60,10 @@ def package(output, target, node, suffix, iscc=None, architecture=None):
              *data, str(ROOT / "yoyo.py")])
         bundle = work / "dist/yoyo"
         if iscc:
-            (bundle / ".copycat-install").touch()
+            (bundle / ".copycat-ai-install").touch()
             subprocess.run([iscc, "/Q", f"/O{output}", f"/F{name}", f"/DBundle={bundle}",
                             f"/DCli=yoyo{suffix}", f"/DLogo={work/'logo.ico'}",
-                            f"/DAppVersion={VERSION}", f"/DAuthor={PACKAGE['author']['name']}",
+                            f"/DProduct={PRODUCT}", f"/DAppVersion={VERSION}", f"/DAuthor={PACKAGE['author']['name']}",
                             f"/DRepository={PACKAGE['repository']}", f"/DArch={architecture}",
                             ROOT / "installer.iss"], check=True)
         else:
@@ -81,7 +81,7 @@ def package(output, target, node, suffix, iscc=None, architecture=None):
     data["platforms"][target] = {"sha256": digest(setup), "suffix": suffix}
     manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
     sums = output / "SHA256SUMS.txt"
-    entries = [f"{item['sha256']}  YoYo-CopyCat-{VERSION}-{key}-Setup{item.get('suffix', '')}"
+    entries = [f"{item['sha256']}  {setup_name(VERSION, key)}{item.get('suffix', '')}"
                for key, item in sorted(data["platforms"].items())]
     sums.write_text("\n".join([*entries, f"{digest(manifest)}  updates.json", ""]), encoding="utf8")
     print(setup, manifest, sums, sep="\n")

@@ -10,11 +10,16 @@ from copycat.motion import ROOT, MotionFile, weights
 
 PACKAGE = json.loads((ROOT / "package.json").read_bytes())
 VERSION = PACKAGE["version"]
+PRODUCT = PACKAGE["productName"]
 FROZEN = getattr(sys, "frozen", False)
 HOME = Path(sys.executable).resolve().parent if FROZEN else ROOT
 STATE = HOME / ".yoyo"
 EXAMPLES = ROOT / "resources/examples"
 CLI = f'"{Path(sys.executable).resolve().as_posix()}"' if FROZEN else f'node "{(ROOT / "yoyo.mjs").as_posix()}"'
+
+
+def setup_name(version, target):
+    return f"{PRODUCT.replace(' ', '-')}-{version}-{target}-Setup"
 
 
 def read(name):

@@ -1,6 +1,6 @@
-#define Product "YoYo CopyCat"
+; The AppId and folder marker differ from the original YoYo CopyCat, so the two never share a folder.
 [Setup]
-AppId=YoYoCopyCat
+AppId=YoYoCopyCatAI
 AppName={#Product}
 AppVersion={#AppVersion}
 AppPublisher={#Author}
@@ -32,10 +32,10 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-zh.InvalidFolder=请选择空文件夹或已有的 YoYo CopyCat 安装目录。
-en.InvalidFolder=Choose an empty folder or an existing YoYo CopyCat installation.
-zh.InUse=请先从系统托盘退出 YoYo CopyCat，等待解析完成后重试。
-en.InUse=Quit YoYo CopyCat from the system tray and wait for analysis to finish before retrying.
+zh.InvalidFolder=请选择空文件夹或已有的 {#Product} 安装目录。
+en.InvalidFolder=Choose an empty folder or an existing {#Product} installation.
+zh.InUse=请先从系统托盘退出 {#Product}，等待解析完成后重试。
+en.InUse=Quit {#Product} from the system tray and wait for analysis to finish before retrying.
 zh.Description=请选择个人可写目录。视频、回放与工作区将保存在此处。
 en.Description=Choose a writable folder for the app, videos, replays and workspace.
 
@@ -44,7 +44,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#Bundle}\{#Cli}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bundle}\.copycat-install"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
+Source: "{#Bundle}\.copycat-ai-install"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
 Source: "{#Bundle}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
@@ -106,7 +106,7 @@ var
 begin
   Folder := WizardDirValue;
   Result := '';
-  if not FileExists(AddBackslash(Folder) + '.copycat-install') and HasFiles(Folder) then
+  if not FileExists(AddBackslash(Folder) + '.copycat-ai-install') and HasFiles(Folder) then
     Result := CustomMessage('InvalidFolder')
   else if Busy(AddBackslash(Folder) + '{#Cli}') then
     Result := CustomMessage('InUse');

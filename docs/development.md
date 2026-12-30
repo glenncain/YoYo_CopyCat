@@ -304,11 +304,11 @@ node yoyo.mjs package
 node yoyo.mjs verify-package release/<安装程序文件名>
 ```
 
-`package` 使用 PyInstaller 生成离线运行目录，可用 `-o` 指定输出目录。Windows 通过 `installer.iss` 构建当前用户安装向导，安装器、CLI 和托盘共用 `web/logo.png`。模型、Skill、播放器采样运行时、五组资源及匹配标定随包分发。验包在独立临时目录中静默安装，检查单实例、真实视频分析、复核、发布、退出和覆盖安装。Windows 验包跳过快捷方式与系统注册，并检查托盘状态和卸载后的数据保留。发布前在各目标平台验证安装界面、双击启动、系统签名与第三方组件、权重和视频的再分发授权。随安装器和更新清单一起发布自动生成的 `SHA256SUMS.txt`。
+`package` 使用 PyInstaller 生成离线运行目录，可用 `-o` 指定输出目录。Windows 通过 `installer.iss` 构建当前用户安装向导，安装器、CLI 和托盘共用 `web/logo.png`。模型、Skill、播放器采样运行时、五组资源及匹配标定随包分发。验包在独立临时目录中静默安装，检查单实例、真实视频分析、复核、发布、退出和覆盖安装。Windows 验包跳过快捷方式与系统注册，并检查托盘状态和卸载后的数据保留。安装名称取自 `package.json` 的 `productName`。AppId 和目录标记与原版 YoYo CopyCat 不同，两者可同时安装，安装程序拒绝写入原版目录，更新也只读取本仓库。`.github/workflows/windows-installer.yml` 在 Windows 上构建并验包，安装包作为该次运行的附件下载。发布前在各目标平台验证安装界面、双击启动、系统签名与第三方组件、权重和视频的再分发授权。随安装器和更新清单一起发布自动生成的 `SHA256SUMS.txt`。
 
 ### 版本与更新
 
-只改 `package.json` 的 `version`，格式为三个十进制整数。输出为 `release/YoYo-CopyCat-<版本>-<系统>-<架构>-Setup`（后缀由入口选择）和独立的 `release/updates.json`。已存在的同名安装包不会覆盖。汇总多平台版本时保留同一版本并合并各清单的 `platforms` 项，每项记录对应文件的 SHA-256。发布到项目 GitHub Releases 的 `v<版本>` 标签，保留生成的文件名，将安装包和合并后的清单一起作为正式版附件。若签名修改了安装包，发布前需重新计算对应摘要。
+只改 `package.json` 的 `version`，格式为三个十进制整数。输出为 `release/YoYo-CopyCat-AI-<版本>-<系统>-<架构>-Setup`（后缀由入口选择）和独立的 `release/updates.json`。已存在的同名安装包不会覆盖。汇总多平台版本时保留同一版本并合并各清单的 `platforms` 项，每项记录对应文件的 SHA-256。发布到项目 GitHub Releases 的 `v<版本>` 标签，保留生成的文件名，将安装包和合并后的清单一起作为正式版附件。若签名修改了安装包，发布前需重新计算对应摘要。
 
 安装版启动后异步读取项目的 `releases/latest/download/updates.json`。只有较新版本包含本机目标时才显示更新按钮。断网、超时或清单不可用时可照常使用。点击后从同一仓库的版本附件下载，核对摘要，再打开安装程序。清单与附件同源，摘要用于检测文件不一致，不能替代平台代码签名。源码启动不发起更新请求。
 

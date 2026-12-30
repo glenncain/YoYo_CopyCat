@@ -12,7 +12,7 @@ from urllib.request import build_opener, ProxyHandler
 def verify(installer, scratch, inno=False):
     manifest = json.loads((installer.parent / "updates.json").read_bytes())
     version = manifest["version"]
-    target = installer.name.removeprefix(f"YoYo-CopyCat-{version}-").split("-Setup")[0]
+    target = installer.name.split(f"-{version}-", 1)[1].split("-Setup")[0]
     with installer.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != manifest["platforms"][target]["sha256"]:
             raise ValueError("Installer checksum mismatch")
@@ -20,6 +20,18 @@ def verify(installer, scratch, inno=False):
         home = Path(tmp) / "YoYo 安装"
         silent = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/VERIFY=1"]
         install = [installer, *(silent + [f"/DIR={home}"] if inno else ["--directory", home])]
+        if inno:
+            # The original YoYo CopyCat marks its folder with .copycat-install.
+            original = Path(tmp) / "original"
+            (original / "data").mkdir(parents=True)
+            for name in (".copycat-install", "yoyo.exe", "data/replay.json"):
+                (original / name).write_text("original", encoding="utf8")
+            before = sorted(original.rglob("*"))
+            if subprocess.run([installer, *silent, f"/DIR={original}"]).returncode == 0:
+                raise ValueError("Installed over the original app")
+            if sorted(original.rglob("*")) != before or (original / "yoyo.exe").read_text("utf8") != "original":
+                raise ValueError("Changed the original app's folder")
+            print("Refused to install over the original app")
         subprocess.run(install, check=True)
         cli = home / ("yoyo" + installer.name.split("-Setup")[-1])
 

@@ -39,7 +39,7 @@ def check(*, manual=False):
 
 def install(item):
     import sys
-    name = f"YoYo-CopyCat-{item['version']}-{item['target']}-Setup{Path(sys.executable).suffix}"
+    name = runtime.setup_name(item["version"], item["target"]) + Path(sys.executable).suffix
     url = f"{RELEASES}/download/v{item['version']}/{name}"
     with urlopen(url, timeout=45) as response:
         folder = Path(tempfile.mkdtemp(dir=runtime.STATE, prefix="upgrade-"))
