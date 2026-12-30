@@ -4,7 +4,7 @@ on:
   push:
     branches: [built-in-ai]
     paths: ['.github/workflows/windows-installer.yml', 'package.json', 'installer.iss', 'package_release.py',
-            'requirements*.txt', 'copycat/**', 'web/**', 'skills/**', '*.py', 'yoyo.mjs']
+            'requirements*.txt', 'copycat/**', 'web/**', 'skills/**', '*.py', 'yoyo.mjs', 'tests/verify_release.py', 'tests/fake_claude.py']
 permissions:
   contents: read
 concurrency:

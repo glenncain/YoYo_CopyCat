@@ -1,12 +1,47 @@
-"""Exercise an offline installation in a new workspace, without using source imports."""
+"""Exercise an offline installation in a new workspace. Only the scripted Claude uses source imports."""
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from urllib.request import build_opener, ProxyHandler
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def verify_assistant(cli, video, output):
+    """Run a whole AI refinement in the installed app, against a scripted local Claude."""
+    sys.path.insert(0, str(ROOT))
+    from fake_claude import FakeClaude, call
+    with video.open("rb") as stream:
+        project = ROOT / "calibrations" / hashlib.file_digest(stream, "sha256").hexdigest()
+    observations, hypotheses, constraints = (
+        json.loads((project / (name + ".json")).read_bytes()) for name in ("observations", "hypotheses", "constraints"))
+    for key in ("observationsSha256", "version", "division"):
+        hypotheses.pop(key)
+    turns = [[call("view_frames", frames=[0, 8]), call("inspect_candidates")],
+             [call("save_observations", rows=observations["observations"])],
+             [call("save_project", hypotheses=hypotheses, constraints=constraints)],
+             [call("solve")], [call("finish", attempt=1, summary="Done")]]
+    fake = FakeClaude(lambda i, request: turns[min(i, len(turns) - 1)])
+    try:
+        env = dict(os.environ, ANTHROPIC_BASE_URL=fake.url, ANTHROPIC_API_KEY="sk-verify-only",
+                   NO_PROXY="127.0.0.1,localhost")
+        text = subprocess.check_output([*cli, "refine", video, "-d", "1A", "-o", output],
+                                       env=env, encoding="utf8", timeout=900)
+        result = json.loads(text[("\n" + text).rindex("\n{"):])   # The solver prints notes first.
+    finally:
+        fake.close()
+    if not result["complete"] or result["summary"] != "Done" or not output.exists():
+        raise ValueError(result)
+    if "能力矩阵" not in json.dumps(fake.requests[0]["system"], ensure_ascii=False):
+        raise ValueError("Skill rules missing from the prompt")
+    print("AI refinement completed with a scripted Claude")
 
 
 def verify(installer, scratch, inno=False):
@@ -78,6 +113,8 @@ def verify(installer, scratch, inno=False):
             run("analyze", video, "-d", row["division"], "--raw", "-o", work / "draft.json")
             print(run("validate", work / "draft.json"))
             print(run("validate", motion))
+            verify_assistant([cli], video, work / "refined.json")
+            print(run("validate", work / "refined.json"))
             run("diagnose", motion, "--at", "0", "--report", work / "geometry.json")
             run("review", video, motion, "--substeps", "2", "--at", "0", "--report", work / "review.json")
             result = json.loads(run("publish", "--video", video, "--motion", motion))
