@@ -10,6 +10,7 @@ import numpy as np
 from copycat.analysis import trace
 from copycat.analysis.trace import Piece, add_lines, length, respond, select, trace_frame
 from copycat.checks.linecheck import distances
+from copycat.motion import MotionFile, motion_json
 from motion_fixtures import opening_motion
 
 SCALE = 500.
@@ -52,6 +53,20 @@ class Picture(unittest.TestCase):
         self.assertGreater(sum(length(p.points) for p in found),.4*length(real))
         for p in found:
             self.assertLess(distances(p.points,[real]).max(),2.5)
+
+    def test_a_saved_replay_gives_the_same_strands_as_the_solver(self):
+        clip = opening_motion()
+        saved = MotionFile.model_validate_json(motion_json(clip)).expanded
+        self.assertTrue(any(isinstance(node,tuple) for node in saved.frames[0].model_dump()["strings"][0]))
+        ball = np.array([330.,300.])
+        for one,two in zip(clip.frames,saved.frames,strict=True):
+            fresh = one.model_dump()
+            fresh["strings"] = [[list(n) if isinstance(n,tuple) else n for n in path] for path in fresh["strings"]]
+            a,b = (list(trace.expected(f,0,ball,1500.)) for f in (fresh,two.model_dump()))
+            self.assertTrue(a)
+            self.assertEqual([key for key,_ in a],[key for key,_ in b])
+            for (_,p),(_,q) in zip(a,b):
+                np.testing.assert_allclose(p,q,atol=.5)
 
     def test_empty_picture_and_scenery_give_nothing(self):
         frame = replay()

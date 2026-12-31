@@ -17,7 +17,7 @@ import numpy as np
 from copycat.analysis.calibration import lookup
 from copycat.analysis.project import resolve, sources
 from copycat.analysis.sampling import frame_range, open_video
-from copycat.checks.linecheck import distances, project_points
+from copycat.checks.linecheck import distances, path_pins, project_points
 from copycat.physics.cord import anchor
 
 ANGLES = 24
@@ -183,8 +183,7 @@ def expected(frame, cord, ball, scale):
     """Projected strands between successive supports, named by their order."""
     path = frame["strings"][cord]
     xy = project_points(np.array([anchor(frame,key) for key in path]),frame["balls"][cord],ball,scale)
-    pins = [j for j,key in enumerate(path) if isinstance(key,(str,dict,tuple))]
-    names = [path[j]["joint"] if isinstance(path[j],dict) else str(path[j])[:3] for j in pins]
+    pins,names = zip(*path_pins(path).items())
     for n,(a,b) in enumerate(zip(pins,pins[1:])):
         if np.linalg.norm(np.diff(xy[a:b+1],axis=0),axis=1).sum() >= LEAST:
             yield (names[n],names[n+1],names[:n+1].count(names[n])),xy[a:b+1]
