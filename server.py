@@ -32,6 +32,7 @@ app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1",
 DATA = runtime.HOME / "data"
 DATA.mkdir(exist_ok=True)
 queue = ThreadPoolExecutor(1)
+CLOSING = 3
 jobs = {}
 library_lock = Lock()
 
@@ -482,7 +483,9 @@ def start(port, open_browser, use_tray=False):
         with socket.create_server(("127.0.0.1", port)) as sock:
             port = sock.getsockname()[1]
             url = f"http://127.0.0.1:{port}"
-            config = uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False)
+            # A tab with a half-loaded video keeps its connection open and would block closing forever.
+            config = uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False,
+                                    timeout_graceful_shutdown=CLOSING)
             server = app.state.server = uvicorn.Server(config)
 
             def check_updates():

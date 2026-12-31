@@ -1,7 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import socket
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Thread
+import time
 from typing import get_args
 import unittest
 from unittest.mock import patch
@@ -46,6 +50,37 @@ class Distribution(unittest.TestCase):
         self.assertFalse(any(n.startswith(("data/", ".yoyo/", "scratch/", "replays/")) for n in names))
         self.assertEqual({n for n in names if n.startswith("resources/")},
                          {f"resources/examples/{d}.{ext}" for d in DIVISIONS for ext in ("json", "mp4")})
+
+
+class Closing(unittest.TestCase):
+    def test_a_half_loaded_video_cannot_keep_the_app_open(self):
+        with TemporaryDirectory() as folder:
+            video = Path(folder) / "preview.mp4"
+            with video.open("wb") as stream:
+                stream.truncate(64 * 1024**2)
+            sockets = []
+            create = socket.create_server
+            def listen(*args, **kwargs):
+                sockets.append(create(*args, **kwargs))
+                return sockets[-1]
+            with patch.multiple(runtime, STATE=Path(folder)/".yoyo", HOME=Path(folder), BOOTSTRAP=Path(folder)/"b.md"), \
+                    patch.multiple(server, seed_examples=lambda: None, queue=ThreadPoolExecutor(1), CLOSING=1), \
+                    patch.object(server.assets, "directory", return_value=Path(folder)), \
+                    patch.object(server, "folder", return_value=Path(folder)), \
+                    patch.object(server.socket, "create_server", side_effect=listen):
+                (Path(folder) / "meta.json").write_text('{"assetId": "a"}', "utf8")
+                service = Thread(target=server.start, args=(0, False), daemon=True)
+                service.start()
+                for _ in range(100):
+                    if session := runtime.read("service.json"):
+                        break
+                    time.sleep(.05)
+                with socket.create_connection(("127.0.0.1", session["port"])) as tab:
+                    tab.sendall(f"GET /api/video/{'a'*32} HTTP/1.1\r\nHost: 127.0.0.1:{session['port']}\r\n\r\n".encode())
+                    self.assertIn(b"200 OK", tab.recv(64))
+                    server.app.state.server.should_exit = True
+                    service.join(10)
+                    self.assertFalse(service.is_alive())
 
 
 class Desktop(unittest.TestCase):
