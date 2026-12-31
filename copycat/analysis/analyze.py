@@ -2,6 +2,7 @@
 import os
 from dataclasses import dataclass
 from itertools import islice
+from copycat.analysis.freehand import Collector, follow
 from copycat.analysis.sampling import SamplingPlan, new_exposure, open_video
 from copycat.physics.collision import ball_radius, separate
 from copycat.rig.hand import hand_pose
@@ -17,7 +18,7 @@ from copycat.motion import CATALOG, DIVISIONS, RIG, Motion, ball_profile, one_co
 from copycat.physics.axle import fixed_axes
 
 BATCH = 8
-MIN_WEIGHT_SCORE = .56
+MIN_WEIGHT_SCORE = .2
 MIN_POSE_SCORE = .32
 norm = np.linalg.norm
 cv2.setNumThreads(2)
@@ -59,6 +60,40 @@ def poses(images, crop, cpu=False):
     return ((xy - offset) / a)[:len(images)], np.minimum(x.max(2),y.max(2))[:len(images)]
 
 
+def cord_support(hsv, roi, grey, previous):
+    """Thin, coloured or pale pixels that moved: independent support for a strand."""
+    hue,_,v = cv2.split(hsv)
+    blue,green,_ = cv2.split(roi)
+    kernel = np.ones((5,5),np.uint8)
+    neon = (hue>=20)&(hue<=96)&(cv2.subtract(green,blue)>13)&(v>58)
+    thin = cv2.morphologyEx(grey,cv2.MORPH_TOPHAT,kernel)>28
+    cord = (neon | thin) & (cv2.absdiff(grey,previous)>10)
+    return cv2.dilate(cord.astype("uint8") + 3*neon.astype("uint8"),kernel)
+
+
+def ray_support(support, start, end, low, high, count):
+    pts = (start+(end-start)*np.linspace(low,high,count)[...,None]).astype(int)
+    return support[pts[...,1].clip(0,support.shape[0]-1),pts[...,0].clip(0,support.shape[1]-1)].mean()
+
+
+def cord_rays(image, previous, p, span, centers):
+    """Left, right and hand-to-hand strand support for arbitrary positions."""
+    hands = p[[100,121]]
+    corners = np.vstack((hands,centers))
+    h,w = image.shape[:2]
+    x,y = np.clip(corners.min(0)-8,0,[w-9,h-9]).astype(int)
+    r,b = np.clip(corners.max(0)+9,[x+9,y+9],[w,h]).astype(int)
+    k = min(1., 130/span)
+    roi = cv2.resize(image[y:b,x:r],None,fx=k,fy=k)
+    grey = cv2.cvtColor(roi,cv2.COLOR_BGR2GRAY)
+    before = cv2.resize(previous[y:b,x:r],(grey.shape[1],grey.shape[0]))
+    support = cord_support(cv2.cvtColor(roi,cv2.COLOR_BGR2HSV),roi,grey,before)
+    hands = (hands-[x,y])*k
+    bridge = ray_support(support,*hands,.12,.88,24)
+    return np.array([[*(ray_support(support,q,hand,.12,.88,20) for hand in hands),bridge]
+                     for q in (centers-[x,y])*k])
+
+
 def candidates(img, prev, p, span, diameter):
     # Find moving compact objects near hands. Thin, coloured string pixels
     # along a hand-to-object ray supply independent support for the detection.
@@ -77,16 +112,12 @@ def candidates(img, prev, p, span, diameter):
     grey = cv2.cvtColor(roi,cv2.COLOR_BGR2GRAY)
     previous = cv2.resize(prev[y:b,x:r],(grey.shape[1],grey.shape[0]))
     # Local change beyond the range of plausible small camera translations.
-    kernel = np.ones((5,5),np.uint8)
     gain = cv2.subtract(grey,cv2.dilate(previous,np.ones((9,9),np.uint8)))
     diff = cv2.absdiff(grey,previous)
     still = not diff.any()
     hue,s,v = cv2.split(hsv)
     blue,green,red = cv2.split(roi)
-    neon = (hue>=20)&(hue<=96)&(cv2.subtract(green,blue)>13)&(v>58)
-    thin = cv2.morphologyEx(grey,cv2.MORPH_TOPHAT,kernel)>28
-    cord = (neon | thin) & (diff>10)
-    support = cv2.dilate(cord.astype("uint8") + 3*neon.astype("uint8"),kernel)
+    support = cord_support(hsv,roi,grey,previous)
     neutral = s<57
     bright = (neutral&(grey>136)).astype("float32")
     # Include mid-saturation metallic cups between neutral highlights
@@ -120,11 +151,7 @@ def candidates(img, prev, p, span, diameter):
     peak = cv2.dilate(scoremap,np.ones((window,window),np.uint8))
     ys,xs = np.where((scoremap>=peak)&(scoremap>.025))
     found, rays = [], {}
-    def evidence_on_ray(start, end):
-        pts = (start+(end-start)*np.linspace(.12,.88,24)[...,None]).astype(int)
-        vals = support[pts[...,1].clip(0,support.shape[0]-1),pts[...,0].clip(0,support.shape[1]-1)]
-        return vals.mean()
-    bridge = evidence_on_ray(*hands)
+    bridge = ray_support(support,*hands,.12,.88,24)
     # A hand-to-hand strand remains observable while the ball is out of shot.
     rays[None] = (0.,0.,bridge)
     # Sample the candidate rays in one vectorised pass per frame.
@@ -217,6 +244,30 @@ def opening_hand(track, confidence, points, spans, rays, *, free_end=False):
     return "L" if vote>0 else "R"
 
 
+def fill_missing(track, confidence, hand, spans, *, keep_ends=False):
+    """Interpolate short gaps in place. Hang the object below its hand in long ones."""
+    missing = confidence==0
+    track[missing] = hand[missing]+spans[missing,None]*[0,.78]
+    valid = np.flatnonzero(confidence)
+    if valid.size:
+        unknown = np.flatnonzero(missing)
+        positions = valid.searchsorted(unknown)
+        near = np.minimum(abs(unknown-valid[positions-1]),
+                          abs(unknown-valid[positions.clip(max=len(valid)-1)]))
+        for dim in range(2):
+            estimate = np.interp(unknown,valid,track[valid,dim])
+            track[unknown,dim] += (estimate-track[unknown,dim])*np.clip(1-(near-5)/8,0,1)
+        if keep_ends:
+            # A still ball can be invisible to the motion detector
+            # until the throw. Keep an adjacent boundary observation
+            # relative to its hand, leaving missing scores at zero.
+            for j,blank in ((valid[0],slice(None,valid[0])),
+                            (valid[-1],slice(valid[-1]+1,None))):
+                offset = track[j]-hand[j]
+                if norm(offset)<.4*spans[j]:
+                    track[blank] = hand[blank]+offset
+
+
 def tracks(records, points, spans, division, rays):
     """Decode both hands together, keeping a separate missing state per ball."""
     all_tracks = []
@@ -279,29 +330,34 @@ def tracks(records, points, spans, division, rays):
             if not dual and not all_tracks:
                 grip = opening_hand(track,confidence,points,spans,rays,free_end=spec["freeEnd"])
             side = ("L" if index else "R") if dual else grip
-            missing = confidence==0
-            hand = points[:,121 if side=="R" else 100]
-            track[missing] = hand[missing]+spans[missing,None]*[0,.78]
-            valid = np.flatnonzero(confidence)
-            if valid.size:
-                unknown = np.flatnonzero(missing)
-                positions = valid.searchsorted(unknown)
-                near = np.minimum(abs(unknown-valid[positions-1]),
-                                  abs(unknown-valid[positions.clip(max=len(valid)-1)]))
-                for dim in range(2):
-                    estimate = np.interp(unknown,valid,track[valid,dim])
-                    track[unknown,dim] += (estimate-track[unknown,dim])*np.clip(1-(near-5)/8,0,1)
-                if dual or spec["freeEnd"]:
-                    # A still ball can be invisible to the motion detector
-                    # until the throw. Keep an adjacent boundary observation
-                    # relative to its hand, leaving missing scores at zero.
-                    for j,blank in ((valid[0],slice(None,valid[0])),
-                                    (valid[-1],slice(valid[-1]+1,None))):
-                        offset = track[j]-hand[j]
-                        if norm(offset)<.4*spans[j]:
-                            track[blank] = hand[blank]+offset
+            fill_missing(track,confidence,points[:,121 if side=="R" else 100],spans,
+                         keep_ends=dual or spec["freeEnd"])
             all_tracks.append((track,confidence))
     return all_tracks,grip
+
+
+def marks_by_exposure(marks, unique, source_frame):
+    """Confirmed ball and weight centres, keyed by distinct exposure."""
+    known = ({},{})
+    for frame,ball,weight in marks or ():
+        for side,xy in zip(known,(ball,weight)):
+            if xy is not None:
+                side[source_frame[frame]] = np.asarray(xy[:2],float)
+    return known
+
+
+def freehand_tracks(rows, guesses, points, spans, rays, marks):
+    """Replace the colour tracker's 5A paths, which rarely see a faint weight."""
+    found = follow(rows,spans,marks,guesses)
+    for xy,score,support in found:
+        for t in np.flatnonzero(score):
+            # Keep the colour tracker's cues for its own detections.
+            rays[t].setdefault(tuple(xy[t]),support[t])
+    (ball,q,_),(weight,qw,_) = found
+    grip = opening_hand(ball,q,points,spans,rays)
+    for xy,score in ((ball,q),(weight,qw)):
+        fill_missing(xy,score,points[:,121 if grip=="R" else 100],spans)
+    return [(ball,q),(weight,qw)],grip
 
 
 def counterweight_track(observed, confidence, fallback, times):
@@ -512,11 +568,12 @@ class PixelTracks:
     exposures: list
 
 
-def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, save_frame=None):
+def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, save_frame=None, marks=None):
     """Share the decoder and pre-lift tracks between analysis and candidate export."""
     diameter = ball_profile(division)["diameter"]/1000
     points,scores,times,records,spans = [],[],[],[],[]
     unique,source_frame = [],[]
+    freehand = Collector(cord_rays) if spec_marks is None and DIVISIONS[division]["counterweight"] else None
     prev = crop = None
     # Decode at most one batch ahead. Only the worker touches the capture
     # until it joins, and the next pose crop still depends on the last one.
@@ -559,7 +616,10 @@ def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, sav
                         # detections in distinct exposures, then restore the timestamps.
                         if new_exposure(grey, prev):
                             unique.append(len(points))
-                            records.append(candidates(im,prev if prev is not None else grey,p,span,diameter))
+                            before = prev if prev is not None else grey
+                            records.append(candidates(im,before,p,span,diameter))
+                            if freehand:
+                                freehand.add(im,before,p,span)
                         source_frame.append(len(records)-1)
                         prev = grey
                     points.append(p)
@@ -578,6 +638,9 @@ def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, sav
     if spec_marks is None:
         options,cues = zip(*records)
         sparse,grip = tracks(options,pts[unique],spans[unique],division,cues)
+        if freehand:
+            sparse,grip = freehand_tracks(freehand.finish(),sparse,pts[unique],spans[unique],cues,
+                                          marks_by_exposure(marks,unique,source_frame))
         paths = [(x[source_frame],q[source_frame]) for x,q in sparse]
         rays = [cues[i] for i in source_frame]
         exposures = [unique[i] for i in source_frame]

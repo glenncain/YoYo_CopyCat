@@ -27,7 +27,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
@@ -63,6 +63,8 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 ### 共用的标定流程
 
 [能力矩阵](../skills/yoyo-analysis/SKILL.md#能力矩阵)按 `models/manifest.json` 的 `divisions` 路由。[标准命令](../skills/yoyo-analysis/SKILL.md#标准流程)集中维护，参考页补充各格式的字段和专用操作。`test_skill_examples.py` 核对矩阵、文档链接和标定示例。
+
+配重组的球和配重由 [freehand.py](../copycat/analysis/freehand.py) 联合跟踪。`Collector` 以前后各 7 个独立曝光的中值作背景，列出移动小块。`follow` 用无颜色的先验起步，再从标记点或颜色跟踪器的高分位置学习本片外观，反复解码联合路径。`PRIOR` 由六段人工核对的 5A 录像拟合。`observe --marks` 读取同一原片的观测表作为标记，见[候选表](../skills/yoyo-analysis/references/CANDIDATES.md#标几帧再跟踪配重组)。
 
 `observe --candidates` 按 manifest 的 `calibrationMode` 开放。`extract_pixels` 对独立曝光追踪，再还原采样时钟。`Candidates.tracks` 按零基球号保存 `ball` 和 `samples`，`weight` 单独保存配重。`checked_candidates` 核对摘要、时钟、球号、各轨迹帧数、握点和重复曝光。`inspect-calibration` 可按窗口读取候选。分层工程用 `takeCandidates` 选择已核对的估计，逐绳修订写入各自的 `tracks[k].ball`。
 

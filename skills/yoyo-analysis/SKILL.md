@@ -52,6 +52,7 @@ node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 
 1. 按解码方向观察起手、换层、接触和片尾。即使素材已镜像也不翻转，不询问或推断现实惯用手或拍摄镜像状态。交叉和转身时沿肩、肘、腕保持骨架 L/R。用「画面左侧」描述方向，用「系绳手」「托绳手」描述分工。
 2. 先独立记录可见绳芯和遮挡，再用下方窗口按 `candidates.json` 的球号、握点和评分核对各轨迹。遮挡估计评分为 0。按 `cups.json` 的球号与帧号查独立曝光。没有候选仍需看关键帧。
+3. 配重组先标约 12 帧的球和配重，再用 `--marks` [重新跟踪](references/CANDIDATES.md#标几帧再跟踪配重组)，之后只修正仍跟错的帧。
 
 ```text
 node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --candidates scratch/run-example/frames/candidates.json --frames 0:1

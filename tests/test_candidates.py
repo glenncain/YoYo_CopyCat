@@ -96,7 +96,7 @@ class CandidateTracks(unittest.TestCase):
         points[:,98,1] = 14
         data = PixelTracks(plan,points,np.ones((3,133)),[plan.time(i) for i in range(3)],
                            np.full(3,100.),[(np.zeros((3,2)),np.ones(3)),
-                                           (np.array([[10,20],[90,60],[20,30]]),np.array([.9,.55,.85]))],
+                                           (np.array([[10,20],[90,60],[20,30]]),np.array([.9,.15,.85]))],
                            "L",[],[0,1,2])
         result = annotation_candidates(data,"5A")
         self.assertEqual(result["gripJoints"],["R7","L7"])

@@ -48,6 +48,7 @@ def parser():
     observe.add_argument("output", type=Path)
     observe.add_argument("--candidates", action="store_true")
     observe.add_argument("-d", "--division", choices=DIVISIONS)
+    observe.add_argument("--marks", type=Path, help="已标记少量球和配重中心的观测表，用于重新跟踪配重组候选")
     diagnose = sub.add_parser("diagnose")
     diagnose.add_argument("motion", type=Path)
     diagnose.add_argument("--report", type=Path, required=True)
@@ -151,7 +152,7 @@ def run(args):
         from copycat.analysis.observe import prepare
         if args.candidates != (args.division is not None):
             raise ValueError("--candidates 和 -d 必须同时使用")
-        return prepare(args.video, args.output, division=args.division)
+        return prepare(args.video, args.output, division=args.division, marks=args.marks)
     if command == "diagnose":
         from copycat.checks.diagnostics import diagnose
         if args.report.exists():
