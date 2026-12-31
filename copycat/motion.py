@@ -18,6 +18,34 @@ GEOMETRY = CATALOG["geometry"]
 CORD_RADIUS = CATALOG["cordDiameterMm"]/2000
 
 
+class FrameError(ValueError):
+    """Exposures whose marks cannot be satisfied, each with its own reason."""
+    def __init__(self, reasons):
+        self.reasons = {int(i):str(text) for i,text in sorted(reasons.items())}
+        groups = {}
+        for i,text in self.reasons.items():
+            groups.setdefault(text,[]).append(i)
+        super().__init__("\n".join(f"第 {frame_list(rows)} 帧{text}" for text,rows in groups.items()))
+
+
+class Failures(dict):
+    """Finish a pass over independent exposures before reporting the bad ones."""
+    def check(self):
+        if self:
+            raise FrameError(self)
+
+
+def frame_list(rows):
+    """Compact ascending indices, such as 3–5、9."""
+    runs = []
+    for i in rows:
+        if runs and i == runs[-1][1]+1:
+            runs[-1][1] = i
+        else:
+            runs.append([i,i])
+    return "、".join(str(a) if a==b else f"{a}–{b}" for a,b in runs)
+
+
 def weights():
     spec = CATALOG["pose"]
     path = MODELS / spec["file"]

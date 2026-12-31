@@ -1,7 +1,7 @@
 """Image-space checks for calibrated material paths. All distances in pixels."""
 import numpy as np
 
-from copycat.motion import reference
+from copycat.motion import Failures, reference
 from copycat.physics.cord import anchor
 
 
@@ -178,6 +178,7 @@ def check_frames(frames, spec, *, enforcing=False):
 
 
 def enforce(frames,spec):
+    failures = Failures()
     for row in check_frames(frames,spec,enforcing=True):
         if row["passed"] is False:
             worst = int(np.argmax(row["edges"]))
@@ -187,8 +188,8 @@ def enforce(frames,spec):
             else:
                 line = worst
             reverse = "" if row["extra"] is None else f'，回投多余线段偏离 {row["extra"]} px'
-            raise ValueError(f'第 {row["frame"]} 帧线位超限，标线 {line} 偏离 '
-                             f'{row["edges"][worst]} px{reverse}')
+            failures[row["frame"]] = f'线位超限，标线 {line} 偏离 {row["edges"][worst]} px{reverse}'
+    failures.check()
 
 
 def weak_span(image, xy, masks):

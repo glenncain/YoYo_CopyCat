@@ -4,7 +4,7 @@ from copycat.physics.cord import anchor, arc
 from copycat.physics.factors import FactorGraph
 from copycat.playback import sample
 from copycat.physics.torso import chest_frame, chest_gaps
-from copycat.motion import CORD_RADIUS, GEOMETRY, RIG
+from copycat.motion import CORD_RADIUS, GEOMETRY, RIG, Failures
 
 # Tapered capsules enclose the rendered shells and wrist bands.
 # Include the visible cord radius (scene.js), even on the outer bend.
@@ -404,13 +404,16 @@ def swept_contacts(frames,active,division,steps=12,*,index=0):
 def clear_body(frames,spec,locked,*,budgets=None,intervals=None,index=0):
     from copycat.physics.length import path_length
 
+    failures = Failures()
+
     def apply(i, *args, **kwargs):
         f = frames[i]
         budget = budgets[i] if budgets is not None else None
         try:
             project(f,locked.get(i,()),*args,index=index,budget=budget,**kwargs)
         except BodyProjectionError as exc:
-            raise BodyProjectionError(f"第 {index+1} 根绳 {exc}") from exc
+            failures[i] = f"第 {index+1} 根绳 {exc}"
+            return
         if budget is not None:
             f["unresolved"][index] = max(0., budget-path_length(f,f["strings"][index]))
 
@@ -424,6 +427,7 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None,index=0):
         for i,f in enumerate(frames):
             direction,margin = sides.get(i,(None,.003))
             apply(i,direction,margin)
+        failures.check()
 
     # Different knot counts and length compensation make a straight
     # interpolation of vertices unreliable. Re-sample the actual player.
@@ -436,13 +440,15 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None,index=0):
         if not hits:
             return
         if iteration==max_passes:
-            raise BodyProjectionError(f"第 {index+1} 根绳帧间身体避让未收敛，请复核帧 {sorted(hits)}")
+            failures.update(dict.fromkeys(hits, f"第 {index+1} 根绳到下一帧的身体避让未收敛，请复核两帧的绳路和手臂"))
+            failures.check()
         corrections = {}
         for i,(gap,u,fraction,normal) in hits.items():
             for j,w in ((i,1-u),(i+1,u)):
                 corrections.setdefault(j,[]).append((fraction,normal*(.002-gap)*w*2))
         for i,rows in corrections.items():
             apply(i,padding=sides.get(i,(None,.003))[1],corrections=rows)
+        failures.check()
         active = sorted({j for i in corrections for j in (i-1,i) if 0<=j<len(frames)-1})
 
 

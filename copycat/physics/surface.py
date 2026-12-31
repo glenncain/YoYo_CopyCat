@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from copycat.motion import CORD_RADIUS, contact_id, inserted_contacts, reference, support_stacks
+from copycat.motion import CORD_RADIUS, Failures, contact_id, inserted_contacts, reference, support_stacks
 from copycat.physics.armcord import body_gaps, body_step_limits
 from copycat.physics.cord import anchor, arc, transfer_pins
 from copycat.physics.dynamics import digits
@@ -827,6 +827,7 @@ def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True,su
         supports = calibration.supports
         support_ids = calibration.support_ids
     prior = {}
+    failures = Failures()
     for i,f in enumerate(frames):
         marks = supports[i] if supports is not None else None
         budget = budgets[i] if budgets is not None else None
@@ -846,14 +847,15 @@ def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True,su
                 reserve_folds(frames,i,marks,prior,calibration["division"],adaptive=adaptive)
             prior = register(f,index,marks,prior,budget,adaptive,calibration,i,frames[i-1] if i else None)
         except ValueError as exc:
-            raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}，请复核绕行侧、指姿和绳长") from exc
+            failures[i] = f"第 {index+1} 根绳 {exc}，请复核绕行侧、指姿和绳长"
+    failures.check()
     if calibration:
         recheck_arms(frames,calibration,budgets if adaptive else None,index=index)
 
 
 def recheck_arms(frames,spec,budgets,*,index=0):
     """A new wrap changes the material correspondence over a moving sleeve."""
-    from copycat.physics.armcord import BodyProjectionError, clear_body
+    from copycat.physics.armcord import clear_body
     from copycat.physics.fingers import hand_shell_penetrations, sampled_penetrations
     from copycat.physics.reach import ArmAnchor
     # A hand correction also moves the elbow. Check the complete swept
@@ -876,12 +878,16 @@ def recheck_arms(frames,spec,budgets,*,index=0):
             close |= np.linalg.norm(xyz-ball,axis=1)<.041
         locked[i] = np.flatnonzero(close)
     clear_body(frames,spec,locked,budgets=budgets,intervals=intervals,index=index)
+    failures = Failures()
     for i,f in enumerate(frames):
         xyz = np.array([anchor(f,k) for k in f["strings"][index]])
         if body_gaps(np.asarray(f["body"]),xyz)[0].min() < -1e-6:
-            raise BodyProjectionError(f"第 {i} 帧第 {index+1} 根绳指面绕行后穿过身体，请复核转折点与手臂深度")
+            failures[i] = f"第 {index+1} 根绳指面绕行后穿过身体，请复核转折点与手臂深度"
+            continue
         if sampled_penetrations(f,f,0.,xyz,index):
-            raise ValueError(f"第 {i} 帧第 {index+1} 根绳绕臂约束与指面冲突，请复核绕行侧或指姿")
+            failures[i] = f"第 {index+1} 根绳绕臂约束与指面冲突，请复核绕行侧或指姿"
+            continue
         path = f["strings"][index]
         if any(isinstance(k,ArmAnchor) for k in path) and hand_shell_penetrations(f,xyz,path,index):
-            raise ValueError(f"第 {i} 帧第 {index+1} 根绳绕腕后穿过手掌，请复核入绳角、出绳角及掌向")
+            failures[i] = f"第 {index+1} 根绳绕腕后穿过手掌，请复核入绳角、出绳角及掌向"
+    failures.check()

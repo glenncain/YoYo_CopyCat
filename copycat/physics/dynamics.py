@@ -7,7 +7,7 @@ import numpy as np
 
 from copycat.physics.cord import Groove, anchor, arc
 from copycat.physics.factors import FactorGraph
-from copycat.motion import CORD_RADIUS, GEOMETRY, contact_id, reference
+from copycat.motion import CORD_RADIUS, GEOMETRY, Failures, FrameError, contact_id, reference
 
 # 7 mm finger capsule plus a small safety allowance and the physical cord.
 FINGER_CLEARANCE = GEOMETRY["fingerGuardMm"]/1000+CORD_RADIUS
@@ -244,6 +244,7 @@ def settle(frames,index,budgets,locks,calibration,*,groove: Groove):
     arm_intervals = {i for a,b,*_ in (calibration or {}).get("armSide",[])
                      for i in range(max(0,a-1),min(len(frames),b+2))}
     directed = arm_intervals | calibration.transfers if calibration else arm_intervals
+    failures = Failures()
     for i,locked in sorted(locks.items()):
         path = frames[i]["strings"][index]
         free = np.array([reference(k) is None and j not in locked for j,k in enumerate(path)])
@@ -253,15 +254,24 @@ def settle(frames,index,budgets,locks,calibration,*,groove: Groove):
         if calibration:
             ridges = _ridges(frames[i],index,calibration.fit_observations[i],
                              np.asarray(calibration["ball"][i][:2]),calibration["pixelsPerMeter"])
-            simulate(frames,i,index,ridges,budgets[i],free,groove=groove,directed=i in directed)
+            try:
+                simulate(frames,i,index,ridges,budgets[i],free,groove=groove,directed=i in directed)
+            except FrameError as exc:
+                failures.update(exc.reasons)
+                continue
         if i not in arm_intervals:
             records[i] = ridges,free
+    failures.check()
     mobile = {}
     for order in (reversed(records),records):
         for i in order:
             ridges,free = records[i]
-            mobile[i] = simulate(frames,i,index,ridges,budgets[i],free,
-                                 groove=groove,refine=True,directed=i in directed)
+            try:
+                mobile[i] = simulate(frames,i,index,ridges,budgets[i],free,
+                                     groove=groove,refine=True,directed=i in directed)
+            except FrameError as exc:
+                failures.update(exc.reasons)
+        failures.check()
     joint = {i:(ridges,mobile[i]) for i,(ridges,_) in records.items()
              if i not in directed and mobile[i].any()}
     if len(frames)>=3 and joint:
@@ -336,7 +346,7 @@ def simulate(frames, i, index, ridges, budget, free, *,
     # solution (no in-place edits) and let surfaceCord route over the lip.
     # Only an already inextensible path is admissible as a fallback.
     if abs(s[-1]-budget)>1e-6 and not (adaptive and s[-1] <= budget):
-        raise ValueError(f"第 {i} 帧绳长投影未收敛，请检查观测与固定点")
+        raise FrameError({i: "绳长投影未收敛，请检查观测与固定点"})
     return np.zeros_like(free)
 
 

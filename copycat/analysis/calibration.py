@@ -1,11 +1,12 @@
 """Content-bound annotations. Pixel coordinates use the analysis raster."""
 from copycat.assets import digest as file_digest
+from copy import deepcopy
 import json
 from pathlib import Path
 
 import numpy as np
 
-from copycat.motion import DIVISIONS, ROOT
+from copycat.motion import DIVISIONS, ROOT, Failures, FrameError
 from copycat.rig.hand import hand_pose, separate_wrapped_hands
 from copycat.rig.skeleton import arm_scale, filtered, lift_leg, normalize, reconstruct_body, solve_arm
 from copycat.analysis.project import resolve, sources
@@ -14,6 +15,10 @@ from copycat.physics.armcord import elbow_arc, nape_arc, thigh_arc, wrist_arc
 from copycat.physics.torso import chest_frame
 from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
+
+
+# Frames per section, and shared by neighbours, when listing bad exposures.
+SCAN, OVERLAP = 48, 6
 
 
 def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, cord_lengths=None):
@@ -161,6 +166,13 @@ def projected_depth(f, index=0):
 
 
 def reconstructed(points, scores, times, spec):
+    """Solve the whole clip. A failure lists every exposure that needs another look."""
+    frames,steps = pose_cords(points,scores,times,spec)
+    return solve_all(frames,spec),steps
+
+
+def pose_cords(points, scores, times, spec):
+    """Fit the shared rig and lay each annotated path on it, before solving material."""
     indices = np.arange(len(times))
     if len(spec.axes) != len(times) or not np.allclose(times,indices/spec["fps"],atol=1e-6):
         raise ValueError("标定帧数或时间基准不匹配")
@@ -219,7 +231,7 @@ def reconstructed(points, scores, times, spec):
                 active = np.array([any(node in wraps for node in route) for route in rope.routes])
                 separate_wrapped_hands(hands[other],hands[lead],spec.grip_indices[lead],active)
     weights = np.c_[project(np.asarray(spec["weight"])[:,:2]),wz] if freehand else None
-    return reconstruct_cords(body,hands,times,spec,project,positions,weights),steps
+    return lay_cords(body,hands,times,spec,project,positions,weights),steps
 
 
 def expand_routes(body, spec, project):
@@ -282,8 +294,8 @@ def expand_routes(body, spec, project):
     return paths,expanded_routes
 
 
-def reconstruct_cords(body, hands, times, spec, project, positions, weights=None):
-    from copycat.physics.collision import check_depth_order, resolve_depth
+def lay_cords(body, hands, times, spec, project, positions, weights=None):
+    from copycat.physics.collision import resolve_depth
 
     expanded = [expand_routes(body,rope,project) for rope in spec.ropes]
     frames = []
@@ -314,6 +326,12 @@ def reconstruct_cords(body, hands, times, spec, project, positions, weights=None
         for event in rope["armTransfers"]:
             arm_transfer(frames,rope["hand"],**event)
         fit_depth(frames,rope,limits)
+    return frames
+
+
+def solve_cords(frames, spec):
+    from copycat.physics.collision import check_depth_order
+
     for frame,marks in zip(frames,spec.interlocks,strict=True):
         if marks:
             interlock(frame, marks)
@@ -321,3 +339,37 @@ def reconstruct_cords(body, hands, times, spec, project, positions, weights=None
     check_depth_order(frames,spec)
     enforce(frames,spec)
     return frames
+
+
+def solve_range(frames, spec, lo, hi):
+    """Solve frames lo to hi on copies, reporting failures on the clip's own clock."""
+    try:
+        return solve_cords(deepcopy(frames[lo:hi+1]), spec.section(lo,hi))
+    except FrameError as exc:
+        raise FrameError({i+lo:text for i,text in exc.reasons.items()}) from exc
+
+
+def solve_all(frames, spec):
+    """Each pass stops at its own bad exposures, so continue between them to find the rest."""
+    last = len(frames)-1
+    try:
+        return solve_range(frames,spec,0,last)
+    except FrameError as exc:
+        failures = Failures(exc.reasons)
+    # Short overlapping sections keep a later failure from costing another full pass.
+    pending = [(a,min(a+SCAN,hi)) for lo,hi in between(failures,0,last)
+               for a in range(lo,max(lo+1,hi-OVERLAP),SCAN-OVERLAP)]
+    while pending:
+        lo,hi = pending.pop()
+        try:
+            solve_range(frames,spec,lo,hi)
+        except FrameError as exc:
+            failures.update(exc.reasons)
+            pending += between(exc.reasons,lo,hi)
+    raise FrameError(failures)
+
+
+def between(rows, lo, hi):
+    """Inclusive runs of at least two exposures left between the listed ones."""
+    edges = [lo-1,*sorted(rows),hi+1]
+    return [(a+1,b-1) for a,b in zip(edges,edges[1:]) if b-a>2]

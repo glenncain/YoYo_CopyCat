@@ -13,6 +13,7 @@ VERSION = PACKAGE["version"]
 FROZEN = getattr(sys, "frozen", False)
 HOME = Path(sys.executable).resolve().parent if FROZEN else ROOT
 STATE = HOME / ".yoyo"
+POSES = HOME / "data/poses"
 EXAMPLES = ROOT / "resources/examples"
 BOOTSTRAP = HOME / "agent/bootstrap.md"
 CLI = f'"{Path(sys.executable).resolve().as_posix()}"' if FROZEN else f'node "{(ROOT / "yoyo.mjs").as_posix()}"'

@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from copycat.motion import CORD_RADIUS, DIVISIONS, GEOMETRY, ball_profile, resolve_node
+from copycat.motion import CORD_RADIUS, DIVISIONS, GEOMETRY, Failures, ball_profile, resolve_node
 from copycat.physics.factors import FactorGraph
 
 
@@ -512,11 +512,16 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
     adaptive = (calibration["lengthMode"] if calibration else length_mode or "adaptive") == "adaptive"
     from copycat.physics.strands import solve_strands
     if calibration:
+        failures = Failures()
         for i,marks in enumerate(calibration.interlocks):
             if marks:
                 # The common turn must be reachable by BOTH materials before
                 # allocating slack. Fixed lengths are upper bounds at this stage.
-                solve_strands(frames[i],[r.budgets[i] for r in calibration.ropes],True,folds_only=True)
+                try:
+                    solve_strands(frames[i],[r.budgets[i] for r in calibration.ropes],True,folds_only=True)
+                except ValueError as exc:
+                    failures[i] = exc
+        failures.check()
     totals = _fit_material(frames,division,calibration,adaptive,cord_lengths)
     if refine_hands:
         from copycat.physics.fingers import articulate
@@ -578,12 +583,17 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
         fixed = {}
         crossings = {}
         locked_by_frame = {}
+        failures = Failures()
         for i,f in enumerate(frames):
             f["phase"].append(tags[i])
             f["wound"].append(round(float(wound[i]),6))
             if plan and i in plan.traced:
-                crossings = fit_trace(f,index,plan.routes[i],budget-wound[i],plan.traced[i],plan.offsets.get(i),
-                                      crossings,groove=groove,adaptive=adaptive)
+                try:
+                    crossings = fit_trace(f,index,plan.routes[i],budget-wound[i],plan.traced[i],
+                                          plan.offsets.get(i),crossings,groove=groove,adaptive=adaptive)
+                except ValueError as exc:
+                    failures[i] = f"第 {index+1} 根绳 {exc}"
+                    continue
                 fixed[i] = range(len(f["strings"][index]))
                 continue
             crossings = {}
@@ -603,10 +613,12 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
                                        adaptive=adaptive,straight=straight,
                                        pin_guides=shared)
             except ValueError as exc:
-                raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}") from exc
+                failures[i] = f"第 {index+1} 根绳 {exc}"
+                continue
             if calibration and (i in plan.returns or i in plan.straight):
                 fixed[i] = locked
             locked_by_frame[i] = locked
+        failures.check()
         from copycat.physics.dynamics import settle
         from copycat.physics.armcord import BodyProjectionError, clear_body, project
         budgets = budget-wound
@@ -631,6 +643,7 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
             for i,f in enumerate(frames):
                 rest = budgets[i] - path_length(f,f["strings"][index])
                 if rest < -1e-6:
-                    raise ValueError(f"第 {i} 帧绳路超过放出预算，请复核长度和接触")
+                    failures[i] = "绳路超过放出预算，请复核长度和接触"
                 f["unresolved"][index] = round(max(0.,float(rest)),7)
+            failures.check()
     return totals

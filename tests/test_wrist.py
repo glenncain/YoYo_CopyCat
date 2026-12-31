@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from copycat.analysis.calibration import expand_routes, reconstruct_cords
+from copycat.analysis.calibration import expand_routes, lay_cords, solve_cords
 from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.demo import hand
 from copycat.motion import MotionFile, RIG, ROOT
@@ -78,7 +78,7 @@ class WristArc(unittest.TestCase):
                 h[:,9:13] = [[0.,y,.45] for y in (.085,.13,.155,.17)]
             hands[side] = h
         positions = [np.tile(point,(3,1)) for point in ([.23,0.,.35],[0.,.45,.54])]
-        frames = reconstruct_cords(body,hands,np.arange(3)/30,plan,lambda p:p,positions)
+        frames = solve_cords(lay_cords(body,hands,np.arange(3)/30,plan,lambda p:p,positions),plan)
         for i,f in enumerate(frames):
             path = f["strings"][0]
             self.assertEqual((path[0],path[-1]),("R10","Y0"))

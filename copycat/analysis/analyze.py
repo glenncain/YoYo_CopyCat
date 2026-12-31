@@ -3,7 +3,7 @@ import os
 from dataclasses import dataclass
 from itertools import islice
 from copycat.analysis.freehand import Collector, follow
-from copycat.analysis.sampling import SamplingPlan, new_exposure, open_video
+from copycat.analysis.sampling import SamplingPlan, frame_range, new_exposure, open_video
 from copycat.physics.collision import ball_radius, separate
 from copycat.rig.hand import hand_pose
 from copycat.rig.skeleton import estimate_pose, filtered
@@ -11,14 +11,18 @@ from copycat.physics.cord import constrain
 from copycat.physics.length import path_length, validate_options
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 import cv2
 import numpy as np
 import onnxruntime as ort
+from copycat import runtime
 from copycat.motion import CATALOG, DIVISIONS, RIG, Motion, ball_profile, one_contact_change, weights
 from copycat.physics.axle import fixed_axes
 
 BATCH = 8
 MIN_WEIGHT_SCORE = .2
+POSE_CACHE = 8  # Recent clips
 MIN_POSE_SCORE = .32
 norm = np.linalg.norm
 cv2.setNumThreads(2)
@@ -699,20 +703,42 @@ def annotation_candidates(data, division):
     return draft
 
 
+def calibrated_pixels(file, division, report, spec, cache=None):
+    """Pose tracks for a calibrated clip. The cache holds nothing the marks can change."""
+    path = cache and cache/f"{spec['sha256']}-{CATALOG['pose']['sha256'][:16]}-{runtime.VERSION}.npz"
+    if path and path.is_file():
+        with open_video(file) as (plan, _):
+            spec.check_timeline(plan)
+        with np.load(path, allow_pickle=False) as data:
+            return data["points"],data["scores"],data["times"],plan
+    data = extract_pixels(file,division,report,spec_marks=spec)
+    if path:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        with NamedTemporaryFile(dir=path.parent,suffix=".part",delete=False) as stream:
+            np.savez(stream,points=data.points,scores=data.scores,times=data.times)
+        Path(stream.name).replace(path)
+        for old in sorted(path.parent.glob("*.npz"),key=lambda p:p.stat().st_mtime)[:-POSE_CACHE]:
+            old.unlink()
+    return data.points,data.scores,data.times,data.plan
+
+
 def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
-            calibration=None, hypothesis=None, automatic=True, length_mode=None, cord_lengths=None):
+            calibration=None, hypothesis=None, automatic=True, length_mode=None, cord_lengths=None,
+            cache=None):
     from copycat.analysis.calibration import lookup, reconstructed
     validate_options(division, length_mode, cord_lengths)
     spec_marks = lookup(file, division, calibration, hypothesis=hypothesis, length_mode=length_mode,
                         cord_lengths=cord_lengths) if automatic or calibration else None
-    data = extract_pixels(file,division,report,spec_marks=spec_marks)
+    if spec_marks is not None:
+        points,scores,times,plan = calibrated_pixels(file,division,report,spec_marks,cache)
+        report(92)
+        frames,steps = reconstructed(points,scores,times,spec_marks)
+        return Motion(version="yoyo/4",source="agent",division=division,name=spec_marks["name"],
+                      frames=frames,duration=plan.time(len(times)),fps=plan.fps,
+                      steps=steps)
+    data = extract_pixels(file,division,report)
     plan = data.plan
     report(92)
-    if spec_marks is not None:
-        frames,steps = reconstructed(data.points,data.scores,data.times,spec_marks)
-        return Motion(version="yoyo/4",source="agent",division=division,name=spec_marks["name"],
-                      frames=frames,duration=plan.time(len(data.times)),fps=plan.fps,
-                      steps=steps)
     frames = lift(data.points,data.scores,data.paths,data.spans,data.times,division,data.grip,data.rays,
                   length_mode=length_mode,cord_lengths=cord_lengths,exposures=data.exposures)
     return Motion(version="yoyo/4",source="estimate",division=division,name=name[:120],
@@ -720,4 +746,19 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
                   steps=chapters(frames,plan.fps))
 
 
-
+def redo(file, division, base, frames, *, calibration=None, hypothesis=None, length_mode=None,
+         cord_lengths=None, cache=None):
+    """Solve one section of a calibrated clip again and splice it into an earlier result."""
+    from copycat.analysis.calibration import lookup, pose_cords
+    from copycat.analysis.splice import splice
+    validate_options(division, length_mode, cord_lengths)
+    spec = lookup(file, division, calibration, hypothesis=hypothesis, length_mode=length_mode,
+                  cord_lengths=cord_lengths)
+    if spec is None:
+        raise ValueError("只重算一段需要原片的标定")
+    lo,hi = frame_range(frames, len(spec.axes))
+    points,scores,times,plan = calibrated_pixels(file,division,lambda n:None,spec,cache)
+    posed,steps = pose_cords(points,scores,times,spec)
+    merged,summary = splice(base, posed, spec, lo, hi)
+    return Motion(version="yoyo/4",source="agent",division=division,name=spec["name"],frames=merged,
+                  duration=plan.time(len(times)),fps=plan.fps,steps=steps),summary

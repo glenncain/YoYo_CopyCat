@@ -17,11 +17,7 @@
 
 配重常是暗淡的灰影。配重组先列出每个独立曝光中相对近邻背景移动的小块，再学习球和配重在本片中的颜色、大小，联合跟踪两者。没有标记时，外观来自颜色跟踪器最有把握的位置，仍可能整段跟错。
 
-标记少量帧可明显减少跟错。在首次 `observe` 生成的 `observations.json` 中选约 12 帧，均匀覆盖全片和不同背景，填写看得清的 `balls` 和 `weight`，再写入新目录：
-
-```text
-node yoyo.mjs observe practice.mp4 scratch/run-example/marked --candidates -d 5A --marks scratch/run-example/frames/observations.json
-```
+标记少量帧可明显减少跟错。在首次 `observe` 生成的 `observations.json` 中选约 12 帧，均匀覆盖全片和不同背景，填写看得清的 `balls` 和 `weight`，然后按 [SKILL.md](../SKILL.md) 的命令加 `--marks` 重新跟踪，写入新目录。
 
 - 标记帧的坐标原样保留，评分为 1。新目录的 `observations.json` 继承已填的全部观测，其余帧仍需复核。
 - 只标确实看见的中心。看不清就换一帧，不能用估计位置当标记。

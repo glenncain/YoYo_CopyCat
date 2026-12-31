@@ -1,6 +1,6 @@
 """Contact guards for the parametric rig. Shoulder midpoint is the origin."""
 import numpy as np
-from copycat.motion import CATALOG, DIVISIONS, RIG, ball_profile
+from copycat.motion import CATALOG, DIVISIONS, RIG, Failures, FrameError, ball_profile
 from copycat.rig.skeleton import filtered
 
 
@@ -29,6 +29,7 @@ def _depth_ceil(z):
 
 
 def _restrict_depth(lower, upper, limits):
+    failures = Failures()
     for i,key,front,bound in limits:
         # Round outwards to the depth grid used by fit_depth and export.
         if front:
@@ -36,14 +37,17 @@ def _restrict_depth(lower, upper, limits):
         else:
             upper[i] = min(upper[i],-_depth_ceil(-bound))
         if lower[i]>upper[i]:
-            raise ValueError(f"第 {i} 帧 depthOrder 与 {key} 的相对深度和其他深度或避让约束冲突")
+            failures[i] = f" depthOrder 与 {key} 的相对深度和其他深度或避让约束冲突"
+    failures.check()
 
 
 def check_depth_order(frames, spec):
+    failures = Failures()
     for i,key,front,bound in _depth_limits(frames,spec):
         z = frames[i]["balls"][0][2]
         if (z-bound if front else bound-z) < -1e-9:
-            raise ValueError(f"第 {i} 帧手部和绳路拟合后，球与 {key} 的相对深度违反 depthOrder")
+            failures[i] = f"手部和绳路拟合后，球与 {key} 的相对深度违反 depthOrder"
+    failures.check()
 
 
 def freehand_bounds(frames, division, limits=(), *, body_bounds=None):
@@ -60,7 +64,7 @@ def freehand_bounds(frames, division, limits=(), *, body_bounds=None):
         lower = np.maximum(lower, body_bounds[0])
         upper = np.minimum(upper, body_bounds[1])
         if (lower > upper).any():
-            raise ValueError(f"球深度与骨架避让冲突，请复核 depth 和 behind，帧 {np.flatnonzero(lower>upper)}")
+            raise FrameError(dict.fromkeys(np.flatnonzero(lower>upper), "球深度与骨架避让冲突，请复核 depth 和 behind"))
     if limits or body_bounds is not None:
         # Measured depths are rounded to five decimals. Keep exact ±80 mm
         # requests feasible even when binary addition rounds inwards.
@@ -100,7 +104,7 @@ def freehand_bounds(frames, division, limits=(), *, body_bounds=None):
             upper[pair] = np.minimum(upper[pair],limit)
     if (lower>upper).any():
         detail = "，请复核 depthOrder" if limits else "，请复核前后层次"
-        raise ValueError(f"{division} 配重与球体扫掠冲突{detail}，帧 {np.flatnonzero(lower>upper)}")
+        raise FrameError(dict.fromkeys(np.flatnonzero(lower>upper), f" {division} 配重与球体扫掠冲突{detail}"))
     for f,z in zip(frames,np.clip(ball[:,2],lower,upper)):
         f["balls"][0][2] = round(float(z),5)
     return lower,upper
@@ -333,7 +337,7 @@ def resolve_depth(frames, spec):
     else:
         _restrict_depth(lower[:,0], upper[:,0], _depth_limits(frames, spec))
     if (lower>upper).any():
-        raise ValueError(f"遮挡标定与骨架冲突，请检查帧 {np.where(lower>upper)[0]}")
+        raise FrameError(dict.fromkeys(np.flatnonzero((lower>upper).any(axis=1)), "遮挡标定与骨架冲突"))
     for k in range(len(spec.tracks)):
         depth = _smooth_depth(balls[:,k,2], lower[:,k], upper[:,k])
         for f,z in zip(frames,depth):

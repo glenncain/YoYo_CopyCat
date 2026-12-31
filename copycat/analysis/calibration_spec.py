@@ -1,5 +1,6 @@
 """Validated video annotations and per-exposure plans used by solvers."""
 from collections.abc import Mapping
+from copy import copy
 from math import isclose
 from typing import Annotated, Literal
 
@@ -478,6 +479,29 @@ class RopePlan(dict):
                 self.straight.setdefault(i, set()).add(span)
 
 
+    def section(self, lo, hi):
+        """The same resolved material path on the clock of frames lo to hi."""
+        part = copy(self)
+        part["ball"] = self["ball"][lo:hi+1]
+        part["observations"] = self["observations"][lo:hi+1]
+        part["behind"] = clip_spans(self["behind"], lo, hi)
+        part["armSide"] = clip_spans(self["armSide"], lo, hi)
+        part["guides"] = {name:[(row[0]-lo,*row[1:]) for row in rows] for name,rows in self["guides"].items()}
+        part["armTransfers"] = [{k:i-lo for k,i in e.items()} for e in self["armTransfers"]
+                                if lo <= e["start"] and e["release"] <= hi]
+        for name in ("behind","routes","supports","support_ids","tags","wound","budgets",
+                     "fit_observations","line_indices"):
+            setattr(part, name, getattr(self, name)[lo:hi+1])
+        for name in ("traced","offsets","returns","straight"):
+            setattr(part, name, {i-lo:value for i,value in getattr(self, name).items() if lo<=i<=hi})
+        part.transfers = {i-lo for i in self.transfers if lo<=i<=hi}
+        return part
+
+
+def clip_spans(rows, lo, hi):
+    return [(max(a,lo)-lo,min(b,hi)-lo,*rest) for a,b,*rest in rows if a<=hi and lo<=b]
+
+
 TIED_ONLY = {"guideDepthMm","armContact","armTransfers","fingerReturns","traced","armSide"}
 
 
@@ -560,6 +584,17 @@ class CalibrationPlan(Mapping):
                  for routes in zip(*(rope.routes for rope in self.ropes),strict=True)]
         for i, k, direction in finger_directions(paths, data["fingerPoses"]):
             self.priors["L" if k<5 else "R"].append((i, k%5, direction))
+
+    def section(self, lo, hi):
+        """Solver view of an inclusive frame range. The shared rig is already solved."""
+        part = copy(self)
+        part.data = dict(self.data, observations=[dict(row, frame=i) for i,row in
+                                                  enumerate(self["observations"][lo:hi+1])])
+        part.ropes = [rope.section(lo, hi) for rope in self.ropes]
+        part.axes = self.axes[lo:hi+1]
+        part.interlocks = self.interlocks[lo:hi+1]
+        part.depth_order = {i-lo:row for i,row in self.depth_order.items() if lo<=i<=hi}
+        return part
 
     def bind_depth_order(self, marks, n):
         self.depth_order = {}

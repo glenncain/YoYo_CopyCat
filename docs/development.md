@@ -27,14 +27,14 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
 | [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js` |
 | [models/](../models/) | 推理权重和几何参数 | `manifest.json` 提供统一骨架、球型尺寸、配重和组别映射 |
 | [calibrations/](../calibrations/) | 按原片摘要查找的标定目录 | 全组别共用的分层多绳工程 |
-| `data/` | 本机回放和共享视频 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览 |
+| `data/` | 本机回放、共享视频和姿态缓存 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览。`poses/` 是可删除的姿态缓存 |
 
 项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。源码入口把工作目录设为项目根目录，发行版 CLI 按调用方工作目录解析参数，外部文件可用绝对路径。
 
@@ -194,6 +194,8 @@ L 是当前折线的三维弧长，B 是扣除卷绕后的放出预算。求解�
 播放器在按画面插值时对各组共用 `web/contact.js` 的腕部、掌面和拇指根部避让。源帧保留导入坐标，帧间修正受接触点和材料长度限制。绕腕段额外保护前臂弧线。
 
 - `analysis.analyze.candidates` 在 HSV 色相首尾搜索红球，用当前球型直径估计色块尺度，再检查色差与周围背景，减少肤色、印花和标志误检。各组共用同一候选筛选。
+- 标定求解的各步先遍历全部帧，再以 `motion.FrameError` 报告失败帧。`calibration.solve_all` 随后分段求解其余帧，汇总后面步骤才会出现的失败。身体姿态、球深度和可达性由 `pose_cords` 在全片范围求解，`solve_range` 只对一段帧求解绳路。
+- `analysis.splice` 在指定区间两侧各多解 12 帧，于新旧结果偏差最小处接合。`analyze --frames --base` 使用该流程。`data/poses/` 按原片摘要、模型和版本缓存最近 8 段原片的姿态，可随时删除。
 - 分层标定的 `adaptive` 模式下，`surface.register` 用 `fingers.hand_shell_penetrations` 比较候选握点，先比较最深穿透量，再比较线位。严格等长时局部调手可能将余量推到相邻绳股，仍按线位选择并独立诊断掌面。
 
 - 解析接收原片和组别，各组均可选绳长模式与整绳米数。按解码画面保留方向，L/R 始终跟随骨架。单球自动追踪用片头有效球位与手部的距离、可见绳段估计起手位置，缺乏证据时参考初始手部高度。2A、3A 固定按 R、L 排列，5A 的第二个目标是配重。[5A 标定](../skills/yoyo-analysis/references/CALIBRATION.md#配重) 单独记录配重轨迹、深度和评分。1A 和 4A 标定由首条路线的 R10 或 L10 确定系绳端。

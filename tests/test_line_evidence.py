@@ -63,7 +63,7 @@ class LineEvidence(unittest.TestCase):
         good = plan([wrong,HORIZONTAL],hints,visible=True)
         enforce(frames,good)
         self.assertFalse(check_frames(frames,good)[0]["passed"])
-        with self.assertRaisesRegex(ValueError,"第 0 帧线位超限，标线 1"):
+        with self.assertRaisesRegex(ValueError,"第 0–1 帧线位超限，标线 1"):
             enforce(frames,plan([HORIZONTAL,wrong],hints,visible=True))
 
     def test_named_span_catches_the_wrong_strand_and_rejects_stale_topology(self):

@@ -122,6 +122,8 @@ def parser():
     a.add_argument("--cord-length", type=float, nargs="+", dest="cord_lengths", metavar="M",
                    help="整绳长度（米），覆盖标定或自动估计。双绳组别可给共用值或按右、左给两个值")
     a.add_argument("--hypothesis", help="指定标定目录中的假设名")
+    a.add_argument("--frames", help="只重算该零基闭区间，例如 70:83，须同时给出 --base")
+    a.add_argument("--base", type=Path, help="同一标定先前的全片回放，区间外的帧取自该文件")
     marks = a.add_mutually_exclusive_group()
     marks.add_argument("--calibration", type=Path, help="指定人工复核的标定目录")
     marks.add_argument("--raw", action="store_true", help="忽略本地标定，运行自动估算")
@@ -202,12 +204,19 @@ def run(args):
         return emit(compare_reports(json.loads(args.before.read_bytes()),
                                     json.loads(args.after.read_bytes()),args.frames),args.output)
     if command == "analyze":
-        from copycat.analysis.analyze import analyze
+        from copycat.analysis.analyze import analyze, redo
         if args.raw and args.hypothesis:
             raise ValueError("--raw 不使用假设")
-        clip = analyze(args.video, args.division, args.video.stem,
-                       calibration=args.calibration, hypothesis=args.hypothesis, automatic=not args.raw,
-                       length_mode=args.length_mode, cord_lengths=args.cord_lengths)
+        options = dict(calibration=args.calibration, hypothesis=args.hypothesis, length_mode=args.length_mode,
+                       cord_lengths=args.cord_lengths, cache=runtime.POSES)
+        if (args.frames is None) != (args.base is None) or (args.raw and args.frames):
+            raise ValueError("--frames 和 --base 必须同时使用，且不能与 --raw 合用")
+        if args.frames:
+            base = MotionFile.model_validate_json(args.base.read_bytes()).expanded
+            clip, summary = redo(args.video, args.division, base, args.frames, **options)
+            emit(motion_json(clip), args.output)
+            return print(json.dumps(summary), file=sys.stderr)
+        clip = analyze(args.video, args.division, args.video.stem, automatic=not args.raw, **options)
         return emit(motion_json(clip), args.output)
 
     from copycat import editing

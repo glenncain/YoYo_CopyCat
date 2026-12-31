@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from copycat.analysis.calibration import lookup, reconstruct_cords
+from copycat.analysis.calibration import lay_cords, lookup, solve_cords
 from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.analysis.sampling import SamplingPlan
 from copycat.assets import digest
@@ -85,7 +85,8 @@ class PairedCalibration(unittest.TestCase):
             hands[side][:,9:13] = [[x,y,.3] for y in (-.045,0.,.029,.05)]
             body[:,10-k] = hands[side][:,0]
             positions.append(np.array([[x,z-.65,.3] for z in wound[k]]))
-        frames = reconstruct_cords(body,hands,times,CalibrationPlan(src),lambda p:p,positions)
+        plan = CalibrationPlan(src)
+        frames = solve_cords(lay_cords(body,hands,times,plan,lambda p:p,positions),plan)
         clip = Motion(version="yoyo/4",division="2A",name="交替回旋",source="agent",fps=30,
                       duration=5/30,steps=[dict(t=0,title="回旋",note="两绳交替收放")],frames=frames)
         decoded = MotionFile.model_validate_json(motion_json(clip)).expanded
@@ -311,7 +312,7 @@ class PairedCalibration(unittest.TestCase):
             hands[key][:,9:13] = [[x,y,.3] for y in (.05,0.,-.025,-.045)]
         body = np.array([f["body"] for f in poses])
         positions = [np.tile([x,-.45,z],(3,1)) for x,z in ((-.2,.50),(.2,.45))]
-        frames = reconstruct_cords(body,hands,np.arange(3)/30,plan,lambda p:p,positions)
+        frames = solve_cords(lay_cords(body,hands,np.arange(3)/30,plan,lambda p:p,positions),plan)
         for i,z in enumerate((.42,.485)):
             points = [p for p in frames[1]["strings"][i] if not isinstance(p,str)]
             self.assertLess(min(np.linalg.norm(np.array(p)-[0,-.21,z]) for p in points),1e-6)

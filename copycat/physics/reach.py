@@ -1,6 +1,7 @@
 """Reconcile the estimated depth and guide positions with the available cord."""
 import numpy as np
 
+from copycat.motion import Failures
 from copycat.physics.cord import Groove, anchor, arc, fit_trace
 from copycat.checks.linecheck import compare_lines, line_targets, projection
 from copycat.rig.skeleton import normalize
@@ -62,6 +63,7 @@ def fit_depth(frames, spec, bounds):
     z = np.array([f["balls"][index][2] for f in frames])
     correction = np.zeros(len(frames))
     crossings = {}
+    failures = Failures()
     for i,(f,budget) in enumerate(zip(frames,budgets)):
         route = spec.routes[i]
         path = f["strings"][index]
@@ -103,7 +105,8 @@ def fit_depth(frames, spec, bounds):
                 correction[i] = dz
                 break
         else:
-            raise ValueError(f"第 {i} 帧球深度与绳长、可见线位或手部避让冲突")
+            failures[i] = "球深度与绳长、可见线位或手部避让冲突"
+    failures.check()
 
     fixed = correction!=0
     fixed[list(traced)] = True

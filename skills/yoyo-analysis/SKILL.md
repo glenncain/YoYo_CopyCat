@@ -73,6 +73,16 @@ node yoyo.mjs validate-calibration scratch/run-example/project --video practice.
 node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project -o scratch/run-example/motion.json
 ```
 
+标定求解失败时，错误会一次列出全部无法求解的帧及原因。深度和可达性在全片范围先行检查，若错误只含这类原因，修正后还可能出现后续的绳路问题。按列表成批修订，不逐帧重跑。
+
+已有全片动作且只改了一段标定时，用 `--frames` 和 `--base` 重算该段，区间外的帧取自原动作。姿态结果缓存在本机，重算不再运行姿态模型。
+
+```text
+node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project --frames 70:83 --base scratch/run-example/motion.json -o scratch/run-example/motion-2.json
+```
+
+命令在标准错误输出一行 JSON：`frames` 是实际替换的区间，两侧可能比指定范围各多至 12 帧，以便在新旧结果最接近处接合。`seamMm` 是两个接缝处新旧结果的最大偏差（毫米），超过约 5 时扩大区间。`seamCrossings` 非空表示接缝处绳子扫过身体，须扩大区间。`staleFrames` 列出区间外标定与原动作不一致的帧，也要重算。改动绳长、绳长模式或整段姿态标注后须全片求解。发布前仍对完整动作执行校验和复核。
+
 选分支时，检查、编辑、校验、求解及原片复核使用同一 `--hypothesis 名称`，每版分别命名动作和报告。直股疑似被拉弯时，保持原片、标定和总长相同，分别用 `--length-mode adaptive` 与 `--length-mode fixed` 比较同股线位与松圈。
 
 **自动初稿**可跳过建工程和标定校验。省去 `--calibration` 及路径会按原片摘要和组别自动匹配标定，改用 `--raw` 则跳过匹配，也不传假设。无标定时轴向固定，双杯候选不会自动写入动作。普通系绳初稿主要估计直连、对侧食指和再搭轴，连续回旋初稿维持直连，两者仅在首尾尝试识别收放。自由端估计持尾和搭轴，配重估计两端之间的接触，两者保持常态。原片显示转向或复杂接触时先补标并重算。
