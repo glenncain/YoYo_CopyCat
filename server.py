@@ -23,7 +23,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from copycat.motion import CATALOG, ROOT, Division, LengthMode, MotionFile, MotionName, Record, motion_json
+from copycat.analysis.correct import Correction
+from copycat.motion import CATALOG, ROOT, Division, FrameError, LengthMode, MotionFile, MotionName, Record, motion_json
 
 app = FastAPI(title="YoYo CopyCat",version=runtime.VERSION)
 app.add_middleware(GZipMiddleware,minimum_size=2048,compresslevel=3)
@@ -104,9 +105,85 @@ def process(key, name, division, *, length_mode=None, cord_lengths=None):
         jobs.pop(key,None)
     except Exception as exc:
         logging.exception("Analysis failed")
-        reason = str(exc) if type(exc) is ValueError else "解析失败，请检查视频格式和本地模型"
-        jobs[key] = dict(error=reason)
+        jobs[key] = dict(error=explain(exc,"解析失败，请检查视频格式和本地模型"))
         shutil.rmtree(path)
+
+
+def explain(exc, fallback):
+    return str(exc) if type(exc) in (ValueError, FrameError) else fallback
+
+
+def original_video(key):
+    """The untouched source of a recording, which imported motions do not have."""
+    meta = folder(key)/"meta.json"
+    asset_id = json.loads(meta.read_bytes()).get("assetId") if meta.is_file() else None
+    source = asset_id and assets.directory(DATA, asset_id)/"input.video"
+    if not source or not source.is_file():
+        raise HTTPException(404, "未找到原片，无法修正")
+    return source
+
+
+def start_job(work, fallback):
+    """Run a correction step in the analysis queue and keep its result for the page."""
+    key = uuid.uuid4().hex
+    jobs[key] = dict(progress=0)
+
+    def run():
+        def progress(value):
+            jobs[key] = dict(progress=value)
+        try:
+            jobs[key] = work(progress)
+        except Exception as exc:
+            logging.exception("Correction failed")
+            jobs[key] = dict(error=explain(exc,fallback))
+    queue.submit(run)
+    return dict(id=key)
+
+
+@app.post("/api/clips/{key}/view", status_code=202)
+def match_video(key: str):
+    """Where the replay lies on its video. The first call has to track the body again."""
+    source = original_video(key)
+
+    def work(progress):
+        from copycat.analysis.analyze import pose_tracks
+        from copycat.analysis.correct import view_of
+        clip = MotionFile.model_validate_json((folder(key)/"motion.json").read_bytes()).expanded
+        data = pose_tracks(source, progress, runtime.POSES)
+        return dict(view=view_of(clip, data.points, data.spans, data.size).model_dump())
+    return start_job(work, "无法对照原片")
+
+
+@app.post("/api/clips/{key}/correct", status_code=202)
+def correct_clip(key: str, change: Correction):
+    """Save dragged points as a new revision. The original recording is never changed."""
+    source = original_video(key)
+
+    def work(progress):
+        from copycat.analysis.analyze import analyze, pose_tracks
+        from copycat.analysis.correct import correct, relearns, tracking_marks, view_of
+        clip = MotionFile.model_validate_json((folder(key)/"motion.json").read_bytes()).expanded
+        kept = None
+        if relearns(clip):
+            # The tracker starts over, so it needs the marks of earlier rounds too.
+            earlier = folder(key)/"marks.json"
+            points = Correction.model_validate_json(earlier.read_bytes()).points if earlier.is_file() else []
+            latest = {(p.frame,p.target):p for p in [*points,*change.points]}
+            kept = Correction(points=list(latest.values()))
+            result = analyze(source, clip.division, clip.name, progress, automatic=False,
+                             marks=tracking_marks(clip, kept.points))
+        else:
+            data = pose_tracks(source, lambda n: progress(n//2), runtime.POSES)
+            progress(50)
+            result,_ = correct(clip, view_of(clip, data.points, data.spans, data.size), change.points)
+        progress(99)
+        revision = uuid.uuid4().hex
+        with library_lock:
+            row = save_revision(revision, result, key)
+            if kept:
+                (folder(revision)/"marks.json").write_text(kept.model_dump_json(exclude_none=True),"utf8")
+        return dict(clip=row)
+    return start_job(work, "修正失败，请重试")
 
 @app.get("/api/models")
 def models():
@@ -243,7 +320,8 @@ def save_revision(key, clip, original):
 @app.get("/api/jobs/{key}")
 def job(key:str):
     if key in jobs:
-        return jobs[key]
+        # A finished correction is delivered once. Its page asks for nothing else.
+        return jobs[key] if jobs[key].keys() & {"progress","error"} else jobs.pop(key)
     info = folder(key)/"meta.json"
     if not info.exists():
         raise HTTPException(404,"未找到任务")

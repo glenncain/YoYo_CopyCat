@@ -113,27 +113,23 @@ class Sections(unittest.TestCase):
 class PoseCache(unittest.TestCase):
     def test_second_solve_skips_the_pose_model_and_old_clips_expire(self):
         clock = SamplingPlan(source_fps=30.,total=2,stride=1)
-        pixels = SimpleNamespace(points=np.ones((2,133,2)),scores=np.zeros((2,133)),times=[0.,1/30],plan=clock)
+        pixels = analysis.PixelTracks(clock,np.ones((2,133,2)),np.zeros((2,133)),[0.,1/30],np.ones(2),(720,1280))
         with TemporaryDirectory() as folder, \
                 patch.object(analysis,"extract_pixels",return_value=pixels) as extract, \
-                patch.object(analysis,"open_video",return_value=nullcontext((clock,iter(())))):
+                patch.object(analysis,"open_video",return_value=nullcontext((clock,iter(())))), \
+                patch.object(analysis,"digest",side_effect=str):
             cache = Path(folder)/"poses"
             def run(key):
-                marks = Marks(sha256=key)
-                return analysis.calibrated_pixels("v.mp4","5A",lambda n:None,marks,cache)
+                return analysis.pose_tracks(key,lambda n:None,cache)
             first,again = run("a"),run("a")
             self.assertEqual(extract.call_count,1)
-            np.testing.assert_array_equal(first[0],again[0])
+            np.testing.assert_array_equal(first.points,again.points)
+            self.assertEqual((again.plan,again.size),(clock,(720,1280)))
             for k in range(analysis.POSE_CACHE+2):
                 run(f"clip{k}")
             self.assertEqual(len(list(cache.iterdir())),analysis.POSE_CACHE)
-            analysis.calibrated_pixels("v.mp4","5A",lambda n:None,Marks(sha256="b"))
+            analysis.pose_tracks("b",lambda n:None)
             self.assertEqual(extract.call_count,analysis.POSE_CACHE+4)
-
-
-class Marks(dict):
-    def check_timeline(self, plan):
-        pass
 
 
 if __name__ == "__main__":

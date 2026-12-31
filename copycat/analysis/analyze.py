@@ -1,6 +1,6 @@
 """Single-view reconstruction. All lengths in metres, Y up, Z towards camera."""
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import islice
 from copycat.analysis.freehand import Collector, follow
 from copycat.analysis.sampling import SamplingPlan, frame_range, new_exposure, open_video
@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 from copycat import runtime
+from copycat.assets import digest
 from copycat.motion import CATALOG, DIVISIONS, RIG, Motion, ball_profile, one_contact_change, weights
 from copycat.physics.axle import fixed_axes
 
@@ -566,25 +567,29 @@ class PixelTracks:
     scores: np.ndarray
     times: list
     spans: np.ndarray
-    paths: list
-    grip: str | None
-    rays: list
-    exposures: list
+    size: tuple = (0,0)
+    paths: list = field(default_factory=list)
+    grip: str | None = None
+    rays: list = field(default_factory=list)
+    exposures: list = field(default_factory=list)
 
 
-def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, save_frame=None, marks=None):
-    """Share the decoder and pre-lift tracks between analysis and candidate export."""
-    diameter = ball_profile(division)["diameter"]/1000
+POSE_FIELDS = ("points","scores","times","spans")
+
+
+def extract_pixels(file, division, report=lambda n:None, *, save_frame=None, marks=None):
+    """Share the decoder and pre-lift tracks between analysis and candidate export.
+
+    Without a division, only the body is tracked.
+    """
+    diameter = division and ball_profile(division)["diameter"]/1000
     points,scores,times,records,spans = [],[],[],[],[]
     unique,source_frame = [],[]
-    freehand = Collector(cord_rays) if spec_marks is None and DIVISIONS[division]["counterweight"] else None
+    freehand = Collector(cord_rays) if division and DIVISIONS[division]["counterweight"] else None
     prev = crop = None
     # Decode at most one batch ahead. Only the worker touches the capture
     # until it joins, and the next pose crop still depends on the last one.
     with open_video(file) as (plan, samples):
-        if spec_marks is not None:
-            spec_marks.check_timeline(plan)
-
         def decode():
             return list(islice(samples, BATCH))
 
@@ -614,7 +619,7 @@ def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, sav
                         if min(cf[5],cf[6],cf[11])<=MIN_POSE_SCORE:
                             span = spans[-1]
                         span = spans[-1]*.87+.13*span
-                    if spec_marks is None:
+                    if division:
                         grey = cv2.cvtColor(im,cv2.COLOR_BGR2GRAY)
                         # Screen recordings often duplicate frames. Interpolate missing
                         # detections in distinct exposures, then restore the timestamps.
@@ -639,7 +644,7 @@ def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, sav
     pts = filter_points(points,scores)
     spans = np.asarray(spans)
     paths,grip,rays,exposures = [],None,[],[]
-    if spec_marks is None:
+    if division:
         options,cues = zip(*records)
         sparse,grip = tracks(options,pts[unique],spans[unique],division,cues)
         if freehand:
@@ -648,7 +653,7 @@ def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, sav
         paths = [(x[source_frame],q[source_frame]) for x,q in sparse]
         rays = [cues[i] for i in source_frame]
         exposures = [unique[i] for i in source_frame]
-    return PixelTracks(plan,pts,scores,times,spans,paths,grip,rays,exposures)
+    return PixelTracks(plan,pts,scores,times,spans,(w,h),paths,grip,rays,exposures)
 
 
 def annotation_candidates(data, division):
@@ -703,40 +708,45 @@ def annotation_candidates(data, division):
     return draft
 
 
-def calibrated_pixels(file, division, report, spec, cache=None):
-    """Pose tracks for a calibrated clip. The cache holds nothing the marks can change."""
-    path = cache and cache/f"{spec['sha256']}-{CATALOG['pose']['sha256'][:16]}-{runtime.VERSION}.npz"
+def pose_tracks(file, report, cache=None):
+    """Body tracks alone. The cache holds nothing that annotations can change."""
+    path = cache and cache/f"{digest(Path(file))}-{CATALOG['pose']['sha256'][:16]}-{runtime.VERSION}.npz"
     if path and path.is_file():
-        with open_video(file) as (plan, _):
-            spec.check_timeline(plan)
-        with np.load(path, allow_pickle=False) as data:
-            return data["points"],data["scores"],data["times"],plan
-    data = extract_pixels(file,division,report,spec_marks=spec)
+        with open_video(file) as (plan, _), np.load(path, allow_pickle=False) as data:
+            return PixelTracks(plan,*(data[key] for key in POSE_FIELDS),tuple(data["size"].tolist()))
+    data = extract_pixels(file,None,report)
     if path:
         path.parent.mkdir(parents=True,exist_ok=True)
         with NamedTemporaryFile(dir=path.parent,suffix=".part",delete=False) as stream:
-            np.savez(stream,points=data.points,scores=data.scores,times=data.times)
+            np.savez(stream,size=data.size,**{key:getattr(data,key) for key in POSE_FIELDS})
         Path(stream.name).replace(path)
         for old in sorted(path.parent.glob("*.npz"),key=lambda p:p.stat().st_mtime)[:-POSE_CACHE]:
             old.unlink()
-    return data.points,data.scores,data.times,data.plan
+    return data
+
+
+def calibrated_tracks(file, report, spec, cache=None):
+    with open_video(file) as (plan, _):
+        spec.check_timeline(plan)
+    return pose_tracks(file,report,cache)
 
 
 def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
             calibration=None, hypothesis=None, automatic=True, length_mode=None, cord_lengths=None,
-            cache=None):
+            cache=None, marks=None):
     from copycat.analysis.calibration import lookup, reconstructed
     validate_options(division, length_mode, cord_lengths)
     spec_marks = lookup(file, division, calibration, hypothesis=hypothesis, length_mode=length_mode,
                         cord_lengths=cord_lengths) if automatic or calibration else None
     if spec_marks is not None:
-        points,scores,times,plan = calibrated_pixels(file,division,report,spec_marks,cache)
+        data = calibrated_tracks(file,report,spec_marks,cache)
+        times,plan = data.times,data.plan
         report(92)
-        frames,steps = reconstructed(points,scores,times,spec_marks)
+        frames,steps = reconstructed(data.points,data.scores,times,spec_marks)
         return Motion(version="yoyo/4",source="agent",division=division,name=spec_marks["name"],
                       frames=frames,duration=plan.time(len(times)),fps=plan.fps,
                       steps=steps)
-    data = extract_pixels(file,division,report)
+    data = extract_pixels(file,division,report,marks=marks)
     plan = data.plan
     report(92)
     frames = lift(data.points,data.scores,data.paths,data.spans,data.times,division,data.grip,data.rays,
@@ -757,8 +767,9 @@ def redo(file, division, base, frames, *, calibration=None, hypothesis=None, len
     if spec is None:
         raise ValueError("只重算一段需要原片的标定")
     lo,hi = frame_range(frames, len(spec.axes))
-    points,scores,times,plan = calibrated_pixels(file,division,lambda n:None,spec,cache)
-    posed,steps = pose_cords(points,scores,times,spec)
+    data = calibrated_tracks(file,lambda n:None,spec,cache)
+    times,plan = data.times,data.plan
+    posed,steps = pose_cords(data.points,data.scores,times,spec)
     merged,summary = splice(base, posed, spec, lo, hi)
     return Motion(version="yoyo/4",source="agent",division=division,name=spec["name"],frames=merged,
                   duration=plan.time(len(times)),fps=plan.fps,steps=steps),summary

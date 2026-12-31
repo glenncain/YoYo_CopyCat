@@ -27,14 +27,14 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
-| [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js` |
+| [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js`、`correct.js` |
 | [models/](../models/) | 推理权重和几何参数 | `manifest.json` 提供统一骨架、球型尺寸、配重和组别映射 |
 | [calibrations/](../calibrations/) | 按原片摘要查找的标定目录 | 全组别共用的分层多绳工程 |
-| `data/` | 本机回放、共享视频和姿态缓存 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览。`poses/` 是可删除的姿态缓存 |
+| `data/` | 本机回放、共享视频和姿态缓存 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览。重新识别的回放另存 `marks.json`，供下次修正沿用。`poses/` 是可删除的姿态缓存 |
 
 项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。源码入口把工作目录设为项目根目录，发行版 CLI 按调用方工作目录解析参数，外部文件可用绝对路径。
 
@@ -57,6 +57,12 @@ node yoyo.mjs panorama resources/examples/3A.json -o scratch/3A-first-person.mp4
 B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为前方，左右边缘在后方相接。带 Spatial Media 元数据的 MP4 或 MOV 可被识别为全景视频，稿件编辑页可调整全景开关。导出器将所选俯仰直接渲染到画面中心，输出仍覆盖完整球面。投稿后可在播放器验证默认视向和全景模式。[B 站帮助中心](https://www.bilibili.com/blackboard/help.html#/?qid=297) · [全景播放指南](https://www.bilibili.com/video/BV1m14y1V7iZ/)
 
 导出器写入两版球面元数据，以便投稿工具和本地播放器读取。[Spatial Media V1](https://github.com/google/spatial-media/blob/master/docs/spherical-video-rfc.md) · [Spatial Media V2](https://github.com/google/spatial-media/blob/master/docs/spherical-video-v2-rfc.md)
+
+## 在原片上修正
+
+[correct.py](../copycat/analysis/correct.py) 处理工作台中拖动的点。`view_of` 用姿态关键点恢复回放 XY 平面到分析画面的逐帧平移和缩放。`correct` 把拖动量在 15 帧以内的修正之间插值，在两侧各 4 帧内淡出，沿用原回放的接触、卷绕和绳长，再由 `splice` 重算受影响的片段。绳上的点以三维弧长比例定位，求解时作为一小段描线。画面不能给出深度，因此深度保持不变。两绳相扣的帧须在标定中修正。
+
+自动解析的配重组回放没有可靠的接触，`relearns` 让它改走重新识别，把累计的球和配重标记交给 `freehand.py`。其他回放只重算片段。[correct.js](../web/correct.js) 负责叠层、拾取和撤销。
 
 ## Agent 标注与验证
 

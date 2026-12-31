@@ -37,6 +37,8 @@ node yoyo.mjs demo
 | GET /api/clips/{id} | 完整协议数据 |
 | GET /api/video/{id} | video 为 true 时可获取静音转码预览 |
 | POST /api/clips | 请求体为全量 Motion，新建记录。?original={已有记录ID} 共享同一视频资源，记录 parentId。调用前确认时间轴一致，服务检查总时长 |
+| POST /api/clips/{id}/view | 对照原片，返回 202 和任务 id。任务结果的 `view` 含分析画面的 width、height 及逐帧 origin、scale，画面 x = origin.x + 回放 x × scale，画面 y = origin.y − 回放 y × scale |
+| POST /api/clips/{id}/correct | 工作台的拖动修正。请求体为 `{"points":[{"frame":112,"target":"CW","x":610.5,"y":318}]}`，坐标为分析画面像素。target 取 Y0、Y1、CW、cord0、cord1，后两者另填弧长比例 at。返回 202 和任务 id，任务结果的 `clip` 是新修订，原记录不变 |
 
 ## 坐标和采样
 

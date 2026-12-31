@@ -2,11 +2,12 @@ import {t,en,translate,setLanguage} from './i18n.js'
 import {expandMotion} from './motion.js'
 import {mountLibrary} from './library.js'
 import {studio} from './scene.js'
+import {corrector} from './correct.js'
 import {createIcons,Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,
   StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
-  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy} from 'lucide'
+  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move} from 'lucide'
 const icons={Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,StepBack,Play,Pause,
-  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy}
+  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move}
 const paint=()=>createIcons({icons})
 const $=s=>document.querySelector(s)
 const all=s=>[...document.querySelectorAll(s)]
@@ -44,7 +45,7 @@ function highlight(){
   if(offset<0||offset+item.offsetHeight>parent.clientHeight)parent.scrollTop+=offset-8
 }
 function sync(seekVideo=false){
-  if(video.hidden)return
+  if(video.hidden&&!editor.active)return
   // Frame timestamps are rounded to microseconds. Seek just inside the
   // selected frame to avoid displaying the previous one when stepping.
   if(seekVideo||!playing)video.currentTime=Math.min(clip.duration,now+1e-5)
@@ -62,6 +63,7 @@ function render(t){
   highlight()
   viewer.show(now)
   sync(wrapped)
+  if(editor.active)editor.show(frameIndex())
 }
 function animate(stamp){
   if(!playing)return
@@ -80,6 +82,7 @@ function animate(stamp){
   request=requestAnimationFrame(animate)
 }
 function toggle(){
+  if(editor.active)return
   if(playing)return pause()
   if(now>=clip.duration)render(loop==='step'?clip.steps[active].t:0)
   playing=true
@@ -113,6 +116,72 @@ function mirror(enabled){
   $('#stepDirection').hidden=!enabled
   viewer.mirror(enabled)
 }
+const frameIndex=()=>Math.max(0,clip.frames.findLastIndex(f=>f.t<=now+1e-6))
+// An automatic draft is tracked again from the marks, so its string is not editable.
+const relearns=()=>clip.source==='estimate'&&models.divisions[clip.division].counterweight
+const editor=corrector({root:$('#corrector'),canvas:$('#correctCanvas'),video,onChange:marks=>{
+  const count=new Set(marks.map(m=>m.frame)).size
+  $('#correctHint').textContent=count ? t('已修正帧数')+' · '+count
+    : t(relearns()?'拖动球和配重到原片中的位置，多标几帧更准，用方向键换帧':'拖动球、配重或绳子到原片中的位置，用方向键换帧')
+  $('#correctSave').disabled=$('#correctUndo').disabled=!count
+}})
+async function follow(key,report){
+  while(true){
+    const row=await api('jobs/'+key)
+    if(row.error)throw Error(t(row.error))
+    if(row.progress==null)return row
+    report(row.progress)
+    await new Promise(r=>setTimeout(r,400))
+  }
+}
+function closeEditor(){
+  editor.close()
+  $('#stage').classList.remove('correcting')
+  $('#correct').classList.remove('on')
+}
+async function openEditor(){
+  if(editor.active)return closeEditor()
+  pause()
+  const button=$('#correct'),key=id
+  button.disabled=true
+  const wait=n=>toast(t('正在对照原片，首次约需一分钟')+(n?' · '+n+'%':''))
+  wait(0)
+  try{
+    const job=await api('clips/'+key+'/view',{method:'POST'})
+    const {view}=await follow(job.id,wait)
+    if(id!==key)return
+    $('#toast').hidden=true
+    $('#stage').classList.add('correcting')
+    button.classList.add('on')
+    editor.open(clip,view,frameIndex(),!relearns())
+    // Start on a stored frame so that marks and the picture share one exposure.
+    render(clip.frames[frameIndex()].t)
+  }catch(err){toast(err.message)}
+  finally{button.disabled=false}
+}
+async function saveCorrection(){
+  const key=id,at=now,buttons=all('.correctBar button')
+  buttons.forEach(b=>b.disabled=true)
+  $('#correctCanvas').inert=true
+  const label=t(relearns()?'正在重新识别全片':'正在重算修正的片段')
+  const report=n=>$('#correctHint').textContent=label+(n?' · '+n+'%':'')
+  report(0)
+  try{
+    const job=await api('clips/'+key+'/correct',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({points:editor.marks})})
+    const {clip:row}=await follow(job.id,report)
+    if(id===key){
+      closeEditor()
+      await load(row.id,row.video,at)
+    }
+    toast(t('修正已存为新版本，原回放保留'))
+  }catch(err){
+    $('#correctHint').textContent=err.message
+  }finally{
+    buttons.forEach(b=>b.disabled=false)
+    $('#correctCanvas').inert=false
+  }
+}
 async function load(key,original=false,at=0){
   pause()
   const data=expandMotion(await api('clips/'+key))
@@ -120,6 +189,7 @@ async function load(key,original=false,at=0){
   showClip(key,data,original,at)
 }
 function showClip(key,data,original=false,at=0){
+  if(editor.active)closeEditor()
   $('#empty').hidden=true
   id=key;clip=data;active=-1
   const url=new URL(location.href)
@@ -131,7 +201,7 @@ function showClip(key,data,original=false,at=0){
   }
   repeat('none')
   video.pause();video.removeAttribute('src');video.load()
-  $('#compare').hidden=!original;$('#compare').classList.toggle('on',original)
+  $('#compare').hidden=$('#correct').hidden=!original;$('#compare').classList.toggle('on',original)
   video.hidden=!original
   if(original)video.src='/api/video/'+key
   setName(data.name)
@@ -442,6 +512,8 @@ click('emptyAdd',upload)
 click('upload',upload);click('library',library);click('close',()=>modal.close())
 click('prev',()=>step(-1));click('next',()=>step(1));click('play',toggle)
 click('loop',()=>repeat('all'));click('segment',()=>repeat('step'))
+click('correct',openEditor);click('correctCancel',closeEditor);click('correctUndo',()=>editor.undo())
+click('correctSave',saveCorrection)
 click('compare',()=>{video.hidden=!video.hidden;$('#compare').classList.toggle('on',!video.hidden);if(video.hidden)video.pause();else sync(true)})
 click('mirror',()=>{
   if(!clip)return
@@ -489,7 +561,7 @@ async function init(){
       const next=await api('status')
       if(next.published?.id!==state.published?.id)pending=next.published
       updateStatus(next)
-      if(pending&&!modal.open&&!playing){
+      if(pending&&!modal.open&&!playing&&!editor.active){
         const row=pending
         pending=null
         await load(row.id,row.video)

@@ -25,6 +25,18 @@ const english = {
   '单手线上':'Single string', '双手回旋':'Two-handed looping', '双手线上':'Two-handed string',
   '离绳':'Offstring', '离手':'Freehand', '搭绳':'Mounted', '常态':'Normal', '发球':'Throw', '回收':'Return',
   '橙绳':'Orange', '青绳':'Teal', '本地服务暂时不可用':'Local service unavailable',
+  '修正':'Correct', '在原片上拖动球、配重或绳子来修正':'Drag the yo-yo, counterweight or string on the video to correct them',
+  '原片修正画面':'Video with draggable points', '撤销':'Undo', '保存修正':'Save correction',
+  '拖动球和配重到原片中的位置，多标几帧更准，用方向键换帧':'Drag the yo-yo and counterweight to where the video shows them. More frames work better. Arrow keys change frame',
+  '正在对照原片，首次约需一分钟':'Matching the video. The first time takes about a minute',
+  '拖动球、配重或绳子到原片中的位置，用方向键换帧':'Drag the yo-yo, counterweight or string onto the video. Use the arrow keys to change frame',
+  '已修正帧数':'Corrected frames', '正在重算修正的片段':'Solving the corrected frames', '正在重新识别全片':'Tracking the whole video again',
+  '修正已存为新版本，原回放保留':'Saved as a new version. The original replay is kept',
+  '未找到原片，无法修正':'The source video is missing, so this replay cannot be corrected',
+  '无法对照原片':'Could not match the video', '修正失败，请重试':'Correction failed. Please try again.',
+  '修正点与原位置相同':'The points have not moved',
+  '该回放没有卷绕记录，请用原片重新解析后再修正':'This replay has no winding data. Analyze the video again before correcting it',
+  '回放与原片的采样帧数不同，无法对照修正':'The replay and video have different frame counts',
   '无法完成操作':'Something went wrong', '重新选择文件':'Choose another file', '上传招式视频':'Upload a trick',
   '点击选择或拖入视频':'Choose or drop a video', '建议正面拍摄，双手和球保持在画面内':'Use a front view with both hands and the yo-yo in frame.',
   '组别':'Division', '绳长模式':'String length mode', '自动':'Auto', '按画面':'Match video', '严格守恒':'Fixed length',
@@ -69,6 +81,9 @@ export function t(text){
   if(!en)return text
   if(Object.hasOwn(english,text))return english[text]
   if(Object.hasOwn(lessons,text))return lessons[text]
+  const failed=text.split('\n').map(line=>line.match(/^第 ([\d–、]+) 帧/)?.[1])
+  if(failed[0])return 'These frames could not be solved: '+failed.filter(Boolean).join(', ').replaceAll('、',', ')
+    +'. The string may be too short for these positions, or it would pass through the body.'
   return text.replace(/^正面看，球心横移约 (\d+) 厘米，升降约 (\d+) 厘米。$/,
     'Front view displacement is about $1 cm horizontally and $2 cm vertically.')
 }
