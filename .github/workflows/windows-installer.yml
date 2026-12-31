@@ -2,8 +2,6 @@ name: Windows installer
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
-    # Rehearse the build without publishing when a version is being prepared.
     branches: [main, improve-5a]
     paths: ['.github/workflows/windows-installer.yml', 'package.json', 'installer.iss', 'package_release.py',
             'tests/verify_release.py', 'requirements*.txt']
@@ -22,12 +20,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check that the tag names this version
-        if: github.ref_type == 'tag'
-        shell: pwsh
-        run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match version $version" }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -77,7 +69,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
   publish:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -91,4 +83,11 @@ jobs:
       - name: Publish the release that installed apps follow
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "YoYo CopyCat ${GITHUB_REF_NAME#v}" --generate-notes
+        run: |
+          version=$(jq -r .version release/updates.json)
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Version $version is already published. Raise the version in package.json to publish again."
+            exit 0
+          fi
+          gh release create "v$version" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "YoYo CopyCat $version" --generate-notes

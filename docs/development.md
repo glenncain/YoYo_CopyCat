@@ -306,7 +306,7 @@ node yoyo.mjs verify-package release/<安装程序文件名>
 
 安装版在服务就绪后异步读取项目的 `releases/latest/download/updates.json`，之后每 6 小时再查一次。有较新版本且包含本机目标时，从同一仓库的版本附件下载到 `.yoyo/update/`，核对摘要，下次从桌面启动时先静默安装再打开。更新按钮可立即安装。安装程序等待应用退出，完成或失败后都重新打开它。`.yoyo/update.json` 记录每个版本是否已自动尝试，失败或回退的版本不会反复安装。应用更新后，`runtime.refresh` 把此前配置的 Skill 同步到新版本。断网、超时或清单不可用时可照常使用。清单与附件同源，摘要用于检测文件不一致，不能替代平台代码签名。源码启动不发起更新请求。
 
-[windows-installer.yml](../.github/workflows/windows-installer.yml) 在推送 `v<版本>` 标签时构建 Windows 安装包，执行验包，再从一个低版本安装包实测自动更新，全部通过后才发布到 GitHub Releases。标签须与 `package.json` 的版本一致。分支上改动版本或打包文件时只构建和验证，不发布。用 `verify-package <新安装包> --from <旧安装包>` 单独验证更新，它会登记开始菜单和卸载信息，只应在一次性环境中运行。
+[windows-installer.yml](../.github/workflows/windows-installer.yml) 在 `main` 或 `improve-5a` 分支上的版本或打包文件变化时构建 Windows 安装包，执行验包，再从一个低版本安装包实测自动更新，全部通过后发布到 GitHub Releases 的 `v<版本>`。该版本已发布时只构建和验证，因此提高 `package.json` 的 `version` 并推送即可发布新版本。手动运行从不发布。用 `verify-package <新安装包> --from <旧安装包>` 单独验证更新，它会登记开始菜单和卸载信息，只应在一次性环境中运行。
 
 Windows x64 默认安装 DirectML 版 ONNX Runtime，其他系统安装标准版。推理优先使用可用的 CUDA 或 DirectML，回退到 CPU。环境变量 `YOYO_CPU=1` 可强制 CPU。服务串行处理视频并复用推理会话。预览优先用 NVENC，失败时尝试 libx264。
 
