@@ -401,7 +401,7 @@ function updateStatus(next){
     badge.classList.toggle('ready',next.ready)
   }
   $('#update').hidden=!next.update
-  if(next.update)$('#update').title=t('下载并安装更新')+' · '+next.update
+  if(next.update)$('#update').title=t('立即更新，或在下次启动时自动更新')+' · '+next.update
 }
 function agentSetup(){
   dialog('连接你的 Agent',`
@@ -465,7 +465,7 @@ click('update',async()=>{
   try{
     await api('update',{method:'POST',headers:{'X-YoYo-Action':'install'}})
     stopping=true
-    dialog('下载并安装更新','<p>安装程序已启动，请在安装完成后重新打开应用。</p>')
+    dialog('下载并安装更新','<p>正在安装更新，完成后会自动重新打开。可以关闭此标签页。</p>')
   }catch{
     button.disabled=false
     toast(t('更新失败，请在解析结束后重试。'))

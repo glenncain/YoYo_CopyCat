@@ -23,6 +23,7 @@ comparison*.png
 *.log
 
 /release/
+/older/
 /.yoyo/
 /.nosis/
 /agent/bootstrap.md

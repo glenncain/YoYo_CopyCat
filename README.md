@@ -20,7 +20,7 @@ Turn a yo-yo practice video into a 3D replay you can rotate, slow down and compa
 
 ## Getting started
 
-Download the Windows x64 installer from [GitHub Releases](https://github.com/EvannZhongg/YoYo_CopyCat/releases/latest), install it in a writable folder and launch YoYo CopyCat. It runs the local service in the system tray and opens the workbench in your browser. Data lives in `data/`, the Agent workspace defaults to `workspace/` and local state is in `.yoyo/` inside the install folder; choose a folder only you can access.
+Download the Windows x64 installer from [GitHub Releases](https://github.com/glenncain/YoYo_CopyCat/releases/latest), install it in a writable folder and launch YoYo CopyCat. While running, it downloads new versions in the background and installs them the next time you open it; replays, workspace and settings are kept. This is a fork of [EvannZhongg/YoYo_CopyCat](https://github.com/EvannZhongg/YoYo_CopyCat). It runs the local service in the system tray and opens the workbench in your browser. Data lives in `data/`, the Agent workspace defaults to `workspace/` and local state is in `.yoyo/` inside the install folder; choose a folder only you can access.
 
 The first launch loads five editable real replays and shows the Agent guide. Copy the prompt to your local Agent to check the version and models, configure the workspace and install the [yoyo-analysis](skills/yoyo-analysis/SKILL.md) Skill. The interface defaults to Chinese; switch languages with ZH / EN in the top-right and reopen the guide any time from "Guide". Check for updates from the tray menu or the download icon in the top-right.
 

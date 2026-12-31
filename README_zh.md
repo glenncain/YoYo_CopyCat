@@ -20,7 +20,7 @@
 
 ## 启动
 
-从 [GitHub Releases](https://github.com/EvannZhongg/YoYo_CopyCat/releases/latest) 下载 Windows x64 安装程序，安装到个人可写目录后启动。程序在系统托盘运行本地服务，并在浏览器打开工作台。工作台数据在安装目录的 `data/`，Agent 工作区默认是 `workspace/`，本机状态在 `.yoyo/`；请选择仅自己可访问的目录。
+从 [GitHub Releases](https://github.com/glenncain/YoYo_CopyCat/releases/latest) 下载 Windows x64 安装程序，安装到个人可写目录后启动。运行时在后台下载新版本，下次打开时自动安装，回放、工作区和设置都会保留。本仓库是 [EvannZhongg/YoYo_CopyCat](https://github.com/EvannZhongg/YoYo_CopyCat) 的分支。程序在系统托盘运行本地服务，并在浏览器打开工作台。工作台数据在安装目录的 `data/`，Agent 工作区默认是 `workspace/`，本机状态在 `.yoyo/`；请选择仅自己可访问的目录。
 
 首次启动会加载五组可修改的真实回放并显示 Agent 引导。把提示复制给本机 Agent，由它校验版本和模型、配置工作区并安装 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)。界面默认中文，右上角 ZH / EN 切换语言，可随时在「使用指南」中重新打开引导。更新可在托盘菜单或右上角下载图标中检查。
 

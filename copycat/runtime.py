@@ -1,5 +1,6 @@
 """Installation-local state shared by the service and CLI."""
 import json
+import logging
 import sys
 import tempfile
 import time
@@ -131,6 +132,20 @@ def configure(agent, folder=None, skills_dir=None):
                              skill=str(dest / "SKILL.md")))
     bootstrap()
     return status()
+
+
+def refresh():
+    """Bring the installed skill along when the app itself was updated."""
+    cfg = read("agent.json")
+    if not cfg or cfg.get("version") == VERSION or cfg.get("cli") != CLI:
+        return
+    marker = Path(cfg["skill"]).parent / ".copycat"
+    if not marker.is_file() or marker.read_text("utf8") != CLI:
+        return
+    try:
+        configure(cfg["agent"], Path(cfg["workspace"]), marker.parent.parent)
+    except (OSError, ValueError):
+        logging.exception("Skill could not be updated")
 
 
 def publish(video, motion):

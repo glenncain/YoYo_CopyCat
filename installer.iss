@@ -61,6 +61,12 @@ begin
   Result := ExpandConstant('{param:VERIFY|0}') = '1';
 end;
 
+{ The app starts this installer with /UPDATE=1 and then closes itself. }
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
 procedure InitializeWizard;
 begin
   WizardForm.WizardBitmapImage2.Height := WizardForm.WizardBitmapImage2.Width;
@@ -103,13 +109,30 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Folder: String;
+  Waited: Integer;
 begin
   Folder := WizardDirValue;
   Result := '';
+  Waited := 0;
+  while IsUpdate and (Waited < 120) and Busy(AddBackslash(Folder) + '{#Cli}') do begin
+    Sleep(500);
+    Waited := Waited + 1;
+  end;
   if not FileExists(AddBackslash(Folder) + '.copycat-install') and HasFiles(Folder) then
     Result := CustomMessage('InvalidFolder')
   else if Busy(AddBackslash(Folder) + '{#Cli}') then
     Result := CustomMessage('InUse');
+end;
+
+{ Reopen the app after an update, also when the update failed and the old version stayed. }
+procedure DeinitializeSetup;
+var
+  Folder: String;
+  Code: Integer;
+begin
+  Folder := ExpandConstant('{param:DIR}');
+  if IsUpdate and FileExists(AddBackslash(Folder) + '{#Cli}') then
+    Exec(AddBackslash(Folder) + '{#Cli}', '', Folder, SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 function InitializeUninstall: Boolean;

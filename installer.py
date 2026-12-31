@@ -88,9 +88,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--suggest", type=Path, default=Path.home() / "YoYo CopyCat")
     parser.add_argument("--directory", type=Path)
+    parser.add_argument("--update", action="store_true")
     import sys
-    args = parser.parse_args(["--suggest=" + a[5:] if a.startswith("/DIR=") else a for a in sys.argv[1:]])
-    if args.directory:
+    # The app passes the same switches to every platform's installer.
+    switches = {"/UPDATE=1": ["--update"], "/SILENT": [], "/SUPPRESSMSGBOXES": [], "/NORESTART": []}
+    args = parser.parse_args([b for a in sys.argv[1:] for b in
+                              (["--suggest=" + a[5:]] if a.startswith("/DIR=") else switches.get(a, [a]))])
+    if args.update:
+        cli = install(args.suggest)
+        subprocess.Popen([cli], cwd=cli.parent)
+    elif args.directory:
         install(args.directory)
     else:
         wizard(args.suggest)

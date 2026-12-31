@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -94,11 +95,55 @@ def verify(installer, scratch, inno=False):
             print("Uninstall removed program files and preserved user files")
 
 
+def verify_update(older, installer, scratch):
+    """Let an installed older version replace itself with a downloaded newer one."""
+    manifest = json.loads((installer.parent / "updates.json").read_bytes())
+    version = manifest["version"]
+    (target, asset), = manifest["platforms"].items()
+    with TemporaryDirectory(dir=scratch, prefix="update-", ignore_cleanup_errors=True) as tmp:
+        home = Path(tmp) / "YoYo 更新"
+        subprocess.run([older, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={home}"], check=True)
+        cli = home / ("yoyo" + asset["suffix"])
+
+        def run(*args):
+            return subprocess.check_output([cli, *args], cwd=tmp, encoding="utf8").strip()
+
+        before = run("--version")
+        if before == version or not json.loads(run("configure", "--agent", "local"))["ready"]:
+            raise ValueError("The older version is not ready")
+        keep = home / "workspace/scratch/preserve.txt"
+        keep.touch()
+        folder = home / ".yoyo/update"
+        folder.mkdir()
+        shutil.copyfile(installer, folder / installer.name)
+        (home / ".yoyo/update.json").write_text(json.dumps(
+            dict(version=version, sha256=asset["sha256"], target=target, tried=False)), encoding="utf8")
+        subprocess.run([cli], cwd=tmp, check=True, timeout=60)
+        state = {}
+        for _ in range(150):
+            time.sleep(2)
+            try:
+                state = json.loads(run("status"))
+            except (OSError, subprocess.CalledProcessError):
+                continue   # Program files are being replaced.
+            if state["version"] == version and state["running"]:
+                break
+        if state.get("version") != version or not state["running"] or not state["ready"] or not keep.exists():
+            raise ValueError(state)
+        if json.loads(run("stop"))["running"]:
+            raise ValueError("Shutdown failed")
+        print(f"Updated itself from {before} to {version}, reopened, and kept data, workspace and skill")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("installer", type=Path)
     parser.add_argument("--inno", action="store_true")
+    parser.add_argument("--from", dest="older", type=Path, help="已安装的旧版本安装包，用于实测自动更新")
     args = parser.parse_args()
     scratch = Path("scratch").resolve()
     scratch.mkdir(exist_ok=True)
-    verify(args.installer.resolve(), scratch, args.inno)
+    if args.older:
+        verify_update(args.older.resolve(), args.installer.resolve(), scratch)
+    else:
+        verify(args.installer.resolve(), scratch, args.inno)

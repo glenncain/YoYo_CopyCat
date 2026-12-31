@@ -25,7 +25,8 @@ def create(url, quit_app, check_updates):
                 message = label("检查失败，请检查网络连接", "Could not check for updates")
             else:
                 if update:
-                    message = label("可在工作台安装更新", "Update available in the workbench")
+                    message = label("有新版本，可在工作台立即安装，或在下次启动时自动更新",
+                                    "Update available. Install it in the workbench, or it installs at the next launch")
                     webbrowser.open(url)
                 else:
                     message = label("已是最新版本", "You're up to date")

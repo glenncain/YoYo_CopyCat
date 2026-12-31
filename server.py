@@ -474,7 +474,10 @@ def start(port, open_browser, use_tray=False):
     session = runtime.STATE / "service.json"
     try:
         session.unlink(missing_ok=True)
+        if open_browser and updates.resume():
+            return
         runtime.bootstrap()
+        runtime.refresh()
         seed_examples()
         with socket.create_server(("127.0.0.1", port)) as sock:
             port = sock.getsockname()[1]
@@ -501,8 +504,11 @@ def start(port, open_browser, use_tray=False):
                 print(url, flush=True)
                 if open_browser:
                     webbrowser.open(url)
-                if not latest:
-                    latest = updates.check()
+                while runtime.FROZEN:
+                    latest = updates.check() or latest
+                    if latest:
+                        updates.prepare(latest)
+                    time.sleep(updates.INTERVAL)
 
             def serve():
                 Thread(target=on_start, daemon=True).start()

@@ -141,17 +141,68 @@ class Desktop(unittest.TestCase):
         data["platforms"]["target"]["sha256"] = "invalid"
         self.assertIsNone(updates.select(data, "target"))
 
+    def release(self, binary=b"installer"):
+        runtime.STATE.mkdir(exist_ok=True)
+        self.download = self.enterContext(patch.object(updates, "urlopen", side_effect=lambda *a, **kw: BytesIO(binary)))
+        self.launch = self.enterContext(patch.object(updates.subprocess, "Popen"))
+        return dict(target="test", version="99.10.0", sha256=hashlib.sha256(binary).hexdigest())
+
     def test_installer_download_is_checked_before_launch(self):
-        binary = b"installer"
-        item = dict(target="test", version="99.10.0", sha256="0"*64)
-        runtime.STATE.mkdir()
-        with patch.object(updates, "urlopen", side_effect=lambda *a, **kw: BytesIO(binary)), \
-                patch.object(updates.subprocess, "Popen") as launch:
-            with self.assertRaises(ValueError):
-                updates.install(item)
-            launch.assert_not_called()
-            self.assertFalse(list(runtime.STATE.iterdir()))
-            updates.install(dict(item, sha256=hashlib.sha256(binary).hexdigest()))
-            command, = launch.call_args.args
-            self.assertEqual(command[0].read_bytes(), binary)
-            self.assertEqual(command[1:], [f"/DIR={runtime.HOME}"])
+        item = self.release()
+        with self.assertRaises(ValueError):
+            updates.install(dict(item, sha256="0"*64))
+        self.launch.assert_not_called()
+        self.assertFalse(list((runtime.STATE / "update").iterdir()))
+        updates.install(item)
+        command, = self.launch.call_args.args
+        self.assertEqual(command[0].read_bytes(), b"installer")
+        self.assertIn("/UPDATE=1", command)
+        self.assertEqual(command[-1], f"/DIR={runtime.HOME}")
+
+    def test_a_new_version_installs_itself_once_at_the_next_launch(self):
+        item = self.release()
+        self.assertFalse(updates.resume())
+        updates.prepare(item)
+        updates.prepare(item)
+        self.assertEqual(self.download.call_count, 1)
+        self.launch.assert_not_called()
+        self.assertTrue(updates.resume())
+        self.assertEqual(self.launch.call_count, 1)
+        # The old version is still here, so the update failed. It must not repeat by itself.
+        self.assertFalse(updates.resume())
+        updates.prepare(item)
+        self.assertFalse(updates.resume())
+        self.assertEqual((self.download.call_count, self.launch.call_count), (1, 1))
+        self.assertFalse((runtime.STATE / "update").exists())
+        updates.prepare(dict(item, version="99.11.0"))
+        self.assertTrue(updates.resume())
+
+    def test_a_damaged_or_installed_download_is_not_run(self):
+        item = self.release()
+        updates.prepare(item)
+        with patch.object(runtime, "VERSION", item["version"]):
+            self.assertFalse(updates.resume())
+        self.assertFalse((runtime.STATE / "update").exists())
+        updates.prepare(dict(item, version="99.11.0"))
+        file, = (runtime.STATE / "update").iterdir()
+        file.write_bytes(b"damaged")
+        calls = self.download.call_count
+        self.assertFalse(updates.resume())
+        self.launch.assert_not_called()
+        self.assertEqual(self.download.call_count, calls)
+        updates.prepare(dict(item, version="99.11.0"))
+        self.assertEqual(self.download.call_count, calls+1)
+
+    def test_an_update_brings_the_configured_skill_along(self):
+        runtime.refresh()
+        self.assertFalse(runtime.read("agent.json"))
+        skill = Path(runtime.configure("local")["skill"])
+        with patch.object(runtime, "VERSION", "99.10.0"):
+            self.assertFalse(runtime.ready())
+            runtime.refresh()
+            self.assertTrue(runtime.ready())
+            self.assertIn("CLI 99.10.0", skill.read_text("utf8"))
+        (skill.parent / ".copycat").unlink()
+        text = skill.read_text("utf8")
+        runtime.refresh()
+        self.assertEqual(skill.read_text("utf8"), text)
