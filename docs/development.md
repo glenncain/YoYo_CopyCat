@@ -27,7 +27,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface`、`tension` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
@@ -63,6 +63,12 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 [correct.py](../copycat/analysis/correct.py) 处理工作台中拖动的点。`view_of` 用姿态关键点恢复回放 XY 平面到分析画面的逐帧平移和缩放。`correct` 把拖动量在 15 帧以内的修正之间插值，在两侧各 4 帧内淡出，沿用原回放的接触、卷绕和绳长，再由 `splice` 重算受影响的片段。绳上的点以三维弧长比例定位，求解时作为一小段描线。画面不能给出深度，因此深度保持不变。两绳相扣的帧须在标定中修正。
 
 自动解析的配重组回放没有可靠的接触，`relearns` 让它改走重新识别，把累计的球和配重标记交给 `freehand.py`。其他回放只重算片段。[correct.js](../web/correct.js) 负责叠层、拾取和撤销。
+
+## 沿回放自动描绳
+
+[trace.py](../copycat/analysis/trace.py) 用已有回放预测每股绳的位置，再由画面决定是否有绳。`respond` 用 24 个方向的细线滤波求每个像素与两侧的最小反差，`_route` 以动态规划沿预测的绳段取最强的平滑路线，`_smooth` 只保留能用三次曲线在 2 像素内拟合的部分。每 12 帧取一次全图响应，用时间上至少相隔 14 帧的 8 张取中值，扣除静止背景。手部凸包和球壳区域不参与。已描出的线会从响应中遮去，使相邻两股分到不同的线。
+
+`select` 从最清楚的线段学习本片绳色，保留颜色一致且在前后两帧内得到印证的线段。`add_lines` 把结果写成新的观测表，保留人工描线。命令见[标准流程](../skills/yoyo-analysis/SKILL.md#标定与求解)，适用条件见[自动描线](../skills/yoyo-analysis/references/LINE_EVIDENCE.md#自动描线)。画面不能给出深度，被遮挡和严重拖影的绳段仍由动力学估计。
 
 ## Agent 标注与验证
 

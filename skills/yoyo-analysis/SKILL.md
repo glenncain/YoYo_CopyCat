@@ -23,6 +23,7 @@ description: 分析、修订或校验 1A–5A 悠悠球视频与回放时使用�
 | 找球、握点、配重，判球槽朝向与遮挡层次 | 全部。读[候选表](references/CANDIDATES.md)、[球轴](references/AXLE.md)和[相对深度](references/DEPTH.md) |
 | 判断遮挡、重合、回股、搭指和滑移 | 全部。读[原片观察](references/LINE_EVIDENCE.md#观察记录)和[指面标注](references/CALIBRATION.md#指面标注)。双绳分别标时间线 |
 | 写时间线、查工程窗口、修改路线或轨迹 | 全部。读[工程编辑](references/EDITING.md#修改分层工程)。独立观测表可单独[补描](references/EDITING.md#修改观测表) |
+| 沿已有动作自动补描可见绳段 | 全部。读[自动描线](references/LINE_EVIDENCE.md#自动描线)，抽查后再求解 |
 | 指定股归属、拟合权重、留出集和直股，比较两版报告 | 全部。读[逐线证据](references/LINE_EVIDENCE.md)、[直股和配对](references/CALIBRATION.md#直股和配对)与[报告对照](references/DIAGNOSTICS.md#比较两版原片验收报告) |
 | 标注绕行或排查穿插 | 双绳和配重组用[绕上臂与绕腕](references/CALIBRATION.md#绕上臂与绕腕)，双绳另见[绕腕](references/DUAL.md#双绳绕腕)，全部可用[后颈、过肘与腿下](references/CALIBRATION.md#身体绕行)。全部可查[几何诊断](references/DIAGNOSTICS.md) |
 | 改已有动作的步骤、导入导出 | 全部。读[步骤文字](references/EDITING.md#修改动作步骤)和[动作协议与接口](references/PROTOCOL.md) |
@@ -82,6 +83,15 @@ node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/proje
 ```
 
 命令在标准错误输出一行 JSON：`frames` 是实际替换的区间，两侧可能比指定范围各多至 12 帧，以便在新旧结果最接近处接合。`seamMm` 是两个接缝处新旧结果的最大偏差（毫米），超过约 5 时扩大区间。`seamCrossings` 非空表示接缝处绳子扫过身体，须扩大区间。`staleFrames` 列出区间外标定与原动作不一致的帧，也要重算。改动绳长、绳长模式或整段姿态标注后须全片求解。发布前仍对完整动作执行校验和复核。
+
+**自动描绳**。先得到支点正确的全片动作，再沿它在原片里找绳，把结果写成新的标定目录，然后求解。
+
+```text
+node yoyo.mjs trace practice.mp4 -d 1A --calibration scratch/run-example/project --base scratch/run-example/motion.json -o scratch/run-example/project-traced
+node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project-traced -o scratch/run-example/motion-traced.json
+```
+
+命令输出描出的线数和帧数。`--frames 70:83` 只描一段。手绘线、visible 帧和 not_visible 帧保持不变，加 `--redraw` 时与自动描线重合的粗略手绘线改用自动描线。[自动描线](references/LINE_EVIDENCE.md#自动描线)说明适用条件和抽查方法。
 
 选分支时，检查、编辑、校验、求解及原片复核使用同一 `--hypothesis 名称`，每版分别命名动作和报告。直股疑似被拉弯时，保持原片、标定和总长相同，分别用 `--length-mode adaptive` 与 `--length-mode fixed` 比较同股线位与松圈。
 

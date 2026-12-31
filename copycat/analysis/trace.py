@@ -1,0 +1,369 @@
+"""Trace the visible string in the picture, starting from a solved replay.
+
+The replay says which strands to expect and roughly where. The picture then
+decides: a strand is followed as a thin line that differs from both sides,
+is not part of the scenery, has this clip's string colour and moves smoothly
+between exposures. Whatever fails one of these stays untraced.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import hashlib
+from itertools import islice
+import json
+
+import cv2
+import numpy as np
+
+from copycat.analysis.calibration import lookup
+from copycat.analysis.project import resolve, sources
+from copycat.analysis.sampling import frame_range, open_video
+from copycat.checks.linecheck import distances, project_points
+from copycat.physics.cord import anchor
+
+ANGLES = 24
+HALF = 14           # half length of the line filter, pixels
+SIDE = 4.5          # where the surroundings of a line are measured
+STEP = 4            # spacing of the samples along a strand
+REACH = 36          # how far the string may lie from the solved strand
+KEEP = .3           # weakest line contrast, in units of square-root brightness
+LEAST = 30          # shortest traced piece
+CORNER = .4         # sharpest turn within three samples, radians
+WOBBLE = 2.         # farthest distance from a smooth curve, pixels
+PAD = 48
+SCENERY = 12        # exposures between two looks at the scenery
+LOOKS = 8           # looks compared with one exposure
+APART = 14          # exposures the performer needs to clear the scenery
+DEEP = 18           # steps per unit of contrast in a stored look: the full range fits in a byte
+STEP_COLOUR = 1.    # least step from the surroundings, in the string's own colour
+ALIKE = .93         # least cosine to that colour
+JUMP = 14           # farthest a strand's error moves between nearby exposures, pixels
+LONG = 120          # a piece this long needs no neighbour to confirm it
+MISS = .035         # farthest a piece may point past the supports of its strand, metres
+SAME = 4            # a piece this close to a drawn line adds nothing, pixels
+ROUGH = 10          # a drawn line this close to a traced one shows the same string, pixels
+PREFIX = "auto-"    # names of traced lines in an observation table
+
+
+@dataclass
+class Piece:
+    cord: int
+    key: tuple
+    points: np.ndarray
+    colour: np.ndarray
+    strength: float
+    offset: np.ndarray      # position of its middle relative to the solved strand
+    miss: float             # how far it points past the supports of the strand, metres
+
+
+def length(points):
+    return float(np.linalg.norm(np.diff(points,axis=0),axis=1).sum())
+
+
+def _bank():
+    y,x = np.mgrid[-HALF:HALF+1,-HALF:HALF+1].astype("float32")
+    for angle in np.arange(ANGLES)*np.pi/ANGLES:
+        s,n = x*np.cos(angle)+y*np.sin(angle), y*np.cos(angle)-x*np.sin(angle)
+        kernel = np.exp(-.5*(2*s/HALF)**2-.5*(n/.9)**2)
+        yield angle,kernel/kernel.sum()
+
+
+BANK = list(_bank())
+
+
+def _shift(image, x, y):
+    return cv2.warpAffine(image,np.float32([[1,0,x],[0,1,y]]),image.shape[1::-1],
+                          flags=cv2.INTER_NEAREST,borderMode=cv2.BORDER_REPLICATE)
+
+
+def respond(image):
+    """Contrast and direction of the best thin line through every pixel."""
+    # Sensor noise grows with the square root of brightness.
+    root = np.sqrt(image.astype("float32")+8)
+    best = np.zeros(image.shape[:2],"float32")
+    angle = np.zeros(image.shape[:2],"float32")
+    for a,kernel in BANK:
+        line = cv2.filter2D(root,cv2.CV_32F,kernel)
+        dx,dy = round(-SIDE*np.sin(a)),round(SIDE*np.cos(a))
+        one,two = _shift(line,dx,dy),_shift(line,-dx,-dy)
+        value = np.maximum((line-np.maximum(one,two)).max(2),(np.minimum(one,two)-line).max(2))
+        better = value > best
+        best[better] = value[better]
+        angle[better] = a
+    return best,angle
+
+
+def _route(best, angle, strand, taken):
+    """The strongest smooth curve that runs along one expected strand."""
+    s = np.r_[0,np.cumsum(np.linalg.norm(np.diff(strand,axis=0),axis=1))]
+    count = max(8,int(s[-1]/STEP))
+    u = np.linspace(0,s[-1],count)
+    base = np.stack([np.interp(u,s,axis) for axis in strand.T],1)
+    smooth = cv2.GaussianBlur(base,(1,9),2,borderType=cv2.BORDER_REPLICATE)
+    along = np.gradient(smooth,axis=0)
+    along /= np.maximum(np.linalg.norm(along,axis=1,keepdims=True),1e-6)
+    normal = np.c_[-along[:,1],along[:,0]]
+    offsets = np.arange(-REACH,REACH+1.)
+    points = base[:,None]+offsets[None,:,None]*normal[:,None]
+    x,y = np.moveaxis(points.round().astype(int),2,0)
+    height,width = best.shape
+    inside = (x>=0)&(x<width)&(y>=0)&(y<height)
+    y,x = y.clip(0,height-1),x.clip(0,width-1)
+    turn = np.arctan2(along[:,1],along[:,0])[:,None]
+    gain = np.minimum(best[y,x],1.6)*np.clip(np.cos(2*(angle[y,x]-turn)),0,1)*inside*~taken[y,x]
+    cost = .003*abs(offsets)
+    total,back = gain[0]-cost,[]
+    for row in gain[1:]:
+        padded = np.pad(total,3,constant_values=-1e3)
+        moves = np.stack([padded[3-j:len(padded)-3-j]-.1*abs(j) for j in range(-3,4)])
+        pick = moves.argmax(0)
+        back.append(np.arange(len(offsets))-(pick-3))
+        total = moves.max(0)+row-cost
+    k = [int(total.argmax())]
+    for row in back[::-1]:
+        k.append(int(row[k[-1]]))
+    k = np.array(k[::-1])
+    rows = np.arange(count)
+    return points[rows,k],gain[rows,k]
+
+
+def _smooth(run):
+    """The longest smooth part of a run, as a cubic. Prints and folds wobble."""
+    first,last = 0,len(run)
+    while last-first >= 5:
+        part = run[first:last]
+        u = np.linspace(-1,1,len(part))
+        curve = np.stack([np.polyval(np.polyfit(u,axis,min(3,len(part)//4)),u) for axis in part.T],1)
+        miss = np.linalg.norm(curve-part,axis=1)
+        if miss.max() <= WOBBLE:
+            return curve
+        # A route that changes over to another line does so near one end.
+        if miss[:len(part)//2].max() > miss[len(part)//2:].max():
+            first += 1
+        else:
+            last -= 1
+    return None
+
+
+def _pieces(points, gain):
+    """Smooth stretches with a line under them. The route may jump between two lines."""
+    good = np.flatnonzero(gain>KEEP)
+    if not len(good):
+        return
+    step = np.zeros_like(points)
+    step[3:-3] = points[6:]-points[:-6]
+    heading = np.unwrap(np.arctan2(step[:,1],step[:,0]))
+    corner = np.zeros(len(points),bool)
+    corner[6:-6] = abs(heading[9:-3]-heading[3:-9]) > CORNER
+    good = good[~corner[good]]
+    for part in np.split(good,np.flatnonzero(np.diff(good)>3)+1):
+        if len(part) < 5:
+            continue
+        cut = slice(part[0],part[-1]+1)
+        run = points[cut]
+        if len(part) < .7*len(run) or length(run) < LEAST:
+            continue
+        curve = _smooth(run)
+        if curve is not None and length(curve) >= LEAST:
+            yield curve,float(np.median(gain[cut]))
+
+
+def _colour(root, points):
+    """Median colour step from the surroundings to the line."""
+    along = np.gradient(points,axis=0)
+    along /= np.maximum(np.linalg.norm(along,axis=1,keepdims=True),1e-6)
+    normal = np.c_[-along[:,1],along[:,0]]
+    def look(at):
+        x,y = at.astype("float32").T
+        return cv2.remap(root,x[:,None],y[:,None],cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)[:,0]
+    line = look(points)
+    return np.r_[np.median(line,0),np.median(line-(look(points+SIDE*normal)+look(points-SIDE*normal))/2,0)]
+
+
+def expected(frame, cord, ball, scale):
+    """Projected strands between successive supports, named by their order."""
+    path = frame["strings"][cord]
+    xy = project_points(np.array([anchor(frame,key) for key in path]),frame["balls"][cord],ball,scale)
+    pins = [j for j,key in enumerate(path) if isinstance(key,(str,dict,tuple))]
+    names = [path[j]["joint"] if isinstance(path[j],dict) else str(path[j])[:3] for j in pins]
+    for n,(a,b) in enumerate(zip(pins,pins[1:])):
+        if np.linalg.norm(np.diff(xy[a:b+1],axis=0),axis=1).sum() >= LEAST:
+            yield (names[n],names[n+1],names[:n+1].count(names[n])),xy[a:b+1]
+
+
+def _miss(points, strand):
+    """A straight continuation of the piece should reach both supports of its strand.
+
+    Otherwise the replay holds the string elsewhere, and the line would only bend it.
+    """
+    n = max(3,len(points)//3)
+    miss = []
+    for support,end,back in ((strand[0],points[0],points[n]),(strand[-1],points[-1],points[-n-1])):
+        x,y = (end-back)/np.linalg.norm(end-back)
+        dx,dy = support-end
+        miss.append(abs(x*dy-y*dx))
+    return max(miss)
+
+
+def trace_frame(image, frame, balls, scale, looks):
+    """Candidate pieces of every cord in one exposure. `looks` show the scenery at other times."""
+    strands = [(cord,key,xy) for cord in range(len(frame["strings"]))
+               for key,xy in expected(frame,cord,balls[cord],scale)]
+    if not strands:
+        return []
+    everything = np.vstack([xy for *_,xy in strands])
+    low = np.maximum(everything.min(0)-PAD,0).astype(int)
+    high = np.minimum(everything.max(0)+PAD,image.shape[1::-1]).astype(int)
+    if (high-low).min() < 2*HALF:
+        return []
+    cut = np.s_[low[1]:high[1],low[0]:high[0]]
+    best,angle = respond(image[cut])
+    if looks:
+        best = np.clip(best-np.median([look[cut] for look in looks],0)/DEEP,0,None)
+    taken = np.zeros(best.shape,"uint8")
+    # Skin folds and the outline of a hand are thin lines too.
+    for side in "LR":
+        hand = project_points(np.array(frame[side],float),frame["balls"][0],balls[0],scale)-low
+        cv2.fillConvexPoly(taken,cv2.convexHull(hand.round().astype(np.int32)),1)
+    taken = cv2.dilate(taken,np.ones((13,13),"uint8"))
+    for ball in balls[:len(frame["balls"])]:
+        cv2.circle(taken,tuple(np.round(ball-low).astype(int).tolist()),round(.04*scale),1,-1)
+    root = np.sqrt(image[cut].astype("float32")+8)
+    found = []
+    for cord,key,xy in strands:
+        points,gain = _route(best,angle,xy-low,taken.astype(bool))
+        for run,strength in _pieces(points,gain):
+            middle = run[len(run)//2]
+            near = (xy-low)[np.linalg.norm(xy-low-middle,axis=1).argmin()]
+            found.append(Piece(cord,key,run+low,_colour(root,run),strength,middle-near,
+                               _miss(run,xy-low)/scale))
+            # Strands side by side are different lines.
+            cv2.polylines(taken,[run.round().astype(np.int32)],False,1,5)
+    return found
+
+
+def select(found):
+    """Keep pieces in the string's colour whose place agrees with nearby exposures.
+
+    `found` maps an exposure to its pieces. The clearest pieces of each cord
+    show what colour the string adds to whatever is behind it.
+    """
+    kept = {}
+    for cord in {p.cord for pieces in found.values() for p in pieces}:
+        mine = [p for pieces in found.values() for p in pieces if p.cord == cord]
+        mine.sort(key=lambda p:-length(p.points)*p.strength)
+        clear = np.array([p.colour[3:] for p in mine[:max(5,len(mine)//5)]])
+        string = np.median(clear,0)
+        string /= max(np.linalg.norm(string),1e-9)
+        for i,pieces in found.items():
+            kept.setdefault(i,[]).extend(
+                p for p in pieces if p.cord == cord and p.colour[3:]@string >= STEP_COLOUR*np.sqrt(3)
+                and p.colour[3:]@string >= ALIKE*np.linalg.norm(p.colour[3:]))
+    def confirmed(i, p):
+        if length(p.points) >= LONG:
+            return True
+        near = [q for j in (i-2,i-1,i+1,i+2) for q in kept.get(j,()) if (q.cord,q.key) == (p.cord,p.key)]
+        return any(np.linalg.norm(q.offset-p.offset) <= JUMP for q in near)
+    return {i:[p for p in pieces if p.miss <= MISS and confirmed(i,p)] for i,pieces in kept.items()}
+
+
+def _look(image):
+    lines = cv2.dilate(respond(image)[0],np.ones((5,5),"uint8"))
+    return np.round(lines*DEEP).astype("uint8")
+
+
+def trace_video(file, frames, spec, lo, hi):
+    """Traced pieces for exposures lo to hi of a clip with a solved replay."""
+    def nearby(i):
+        far = [j for j in looks if abs(j-i) >= APART]
+        return [looks[j] for j in sorted(far,key=lambda j:abs(j-i))[:LOOKS]]
+
+    def one(item):
+        i,image = item
+        balls = [np.asarray(rope["ball"][i][:2],float) for rope in spec.ropes]
+        return i,trace_frame(image,frames[i],balls,spec["pixelsPerMeter"],nearby(i))
+
+    def spread(job, items):
+        # A few images at a time: a long clip does not fit in memory.
+        while batch := list(islice(items,8)):
+            yield from pool.map(job,batch)
+
+    with ThreadPoolExecutor(4) as pool:
+        with open_video(file) as (_,images):
+            looks = {i*SCENERY:look for i,look in enumerate(spread(_look,islice(images,0,None,SCENERY)))}
+        with open_video(file) as (_,images):
+            found = dict(spread(one,islice(enumerate(images),lo,hi+1)))
+    return select(found)
+
+
+def trace_project(file, folder, division, base, *, hypothesis=None, frames=None, redraw=False):
+    """Trace the string along an earlier replay. Returns a new set of project layers and the counts."""
+    spec = lookup(file,division,folder,hypothesis=hypothesis)
+    if base.division != division or len(base.frames) != len(spec.axes):
+        raise ValueError("描线用的回放与标定的组别或帧数不一致")
+    lo,hi = frame_range(frames,len(spec.axes))
+    files,summary = add_lines(sources(folder),
+                              trace_video(file,[f.model_dump() for f in base.frames],spec,lo,hi),
+                              redraw=redraw)
+    resolve(files,hypothesis)
+    return files,summary
+
+
+def _simple(points):
+    return cv2.approxPolyDP(points.astype("float32"),.7,False)[:,0].round(1).tolist()
+
+
+def _covered(line, lines):
+    a = np.asarray(line,float)
+    dense = np.concatenate([p+(q-p)*np.linspace(0,1,12)[:,None] for p,q in zip(a,a[1:])])
+    return np.percentile(distances(dense,lines),80) <= ROUGH
+
+
+def add_lines(files, found, *, redraw=False):
+    """Write traced pieces into the layers of a calibration project.
+
+    Drawn lines stay. Complete exposures, exposures without visible string and
+    paired sections were judged by eye, so they are left alone as well. Lines
+    from an earlier run are replaced. With `redraw`, a drawn line that no rule
+    names gives way to traced lines along the same string.
+    """
+    table,source,rules = (json.loads(files[k]) for k in ("observations","hypotheses","constraints"))
+    def stale(row):
+        return row["frame"] in found and row["line"].startswith(PREFIX)
+    if "lines" in rules:
+        rules["lines"] = [rule for rule in rules["lines"] if not stale(rule)]
+    for case in source["cases"].values():
+        if "assignments" in case:
+            case["assignments"] = [row for row in case["assignments"] if not stale(row)]
+    named = {(rule["frame"],rule["line"]) for rule in rules.get("lines",[])}
+    named |= {(rule["frame"],rule["line"]) for case in source["cases"].values()
+              for rule in case.get("assignments",[])}
+    lines = frames = redrawn = 0
+    for row in table["observations"]:
+        i = row["frame"]
+        if (i not in found or row["status"] in ("visible","not_visible")
+                or any(a <= i <= b for a,b in rules.get("paired",[]))):
+            continue
+        drawn = {name:line for name,line in row["lines"].items() if not name.startswith(PREFIX)}
+        if redraw and found[i]:
+            traced = [p.points for p in found[i]]
+            rough = [name for name,line in drawn.items() if (i,name) not in named and _covered(line,traced)]
+            drawn = {name:line for name,line in drawn.items() if name not in rough}
+            redrawn += len(rough)
+        fresh = [p for p in found[i]
+                 if not drawn or np.median(distances(p.points,list(drawn.values()))) > SAME]
+        row["lines"] = drawn | {f"{PREFIX}{n}":_simple(p.points) for n,p in enumerate(fresh)}
+        if fresh:
+            row["status"] = "partial"
+        lines += len(fresh)
+        frames += bool(fresh)
+        if len(source["tracks"]) > 1:
+            for case in source["cases"].values():
+                case.setdefault("assignments",[]).extend(
+                    dict(cord=p.cord,frame=i,line=f"{PREFIX}{n}",evidence="自动描线，沿已解出的该绳附近找到")
+                    for n,p in enumerate(fresh))
+    def pack(data):
+        return json.dumps(data,ensure_ascii=False,indent=1).encode()
+    raw = pack(table)
+    source["observationsSha256"] = hashlib.sha256(raw).hexdigest()
+    return dict(files,observations=raw,hypotheses=pack(source),constraints=pack(rules)),dict(
+        lines=lines,frames=frames,redrawn=redrawn)

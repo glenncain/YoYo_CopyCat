@@ -56,7 +56,7 @@ class SkillExamples(unittest.TestCase):
                 args = shlex.split(line)[2:]
                 with self.subTest(page=page.name, command=args[0]):
                     cli.parse_args(args)
-                    if args[0] in {"scratch", "models", "observe", "validate-calibration", "analyze",
+                    if args[0] in {"scratch", "models", "observe", "validate-calibration", "analyze", "trace",
                                    "validate", "summarize", "inspect", "review", "diagnose", "publish"}:
                         self.assertEqual(page.name, "SKILL.md")
 

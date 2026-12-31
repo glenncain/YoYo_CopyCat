@@ -124,6 +124,16 @@ def parser():
     a.add_argument("--hypothesis", help="指定标定目录中的假设名")
     a.add_argument("--frames", help="只重算该零基闭区间，例如 70:83，须同时给出 --base")
     a.add_argument("--base", type=Path, help="同一标定先前的全片回放，区间外的帧取自该文件")
+    tracing = sub.add_parser("trace", description="沿已有回放在原片中自动描绳，写成新的标定目录")
+    tracing.add_argument("video", type=Path)
+    tracing.add_argument("-d", "--division", choices=DIVISIONS, required=True)
+    tracing.add_argument("--calibration", type=Path, required=True)
+    tracing.add_argument("--base", type=Path, required=True, help="同一标定先前的全片回放")
+    tracing.add_argument("--hypothesis")
+    tracing.add_argument("--frames", help="只描该零基闭区间，例如 70:83")
+    tracing.add_argument("--redraw", action="store_true",
+                         help="与自动描线重合的手绘线改用自动描线，已被规则引用的除外")
+    tracing.add_argument("-o", "--output", type=Path, required=True)
     marks = a.add_mutually_exclusive_group()
     marks.add_argument("--calibration", type=Path, help="指定人工复核的标定目录")
     marks.add_argument("--raw", action="store_true", help="忽略本地标定，运行自动估算")
@@ -221,6 +231,15 @@ def run(args):
 
     from copycat import editing
     from copycat.analysis.project import resolve, revise, sources, write_project
+    if command == "trace":
+        from copycat.analysis.trace import trace_project
+        if args.output.exists():
+            raise ValueError("输出目录已存在，请换用新路径")
+        base = MotionFile.model_validate_json(args.base.read_bytes()).expanded
+        files, summary = trace_project(args.video, args.calibration, args.division, base,
+                                       hypothesis=args.hypothesis, frames=args.frames, redraw=args.redraw)
+        write_project(args.output, files)
+        return emit(summary)
     if command == "compile-calibration":
         files = dict(observations=args.file.read_bytes(), hypotheses=args.hypotheses.read_bytes(),
                      constraints=args.constraints.read_bytes())
