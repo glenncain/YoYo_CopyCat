@@ -113,7 +113,7 @@ class Sections(unittest.TestCase):
 class PoseCache(unittest.TestCase):
     def test_second_solve_skips_the_pose_model_and_old_clips_expire(self):
         clock = SamplingPlan(source_fps=30.,total=2,stride=1)
-        pixels = analysis.PixelTracks(clock,np.ones((2,133,2)),np.zeros((2,133)),[0.,1/30],np.ones(2),(720,1280))
+        pixels = analysis.PixelTracks(clock,np.ones((2,133,2)),np.zeros((2,133)),[0.,1/30],np.ones(2),size=(720,1280))
         with TemporaryDirectory() as folder, \
                 patch.object(analysis,"extract_pixels",return_value=pixels) as extract, \
                 patch.object(analysis,"open_video",return_value=nullcontext((clock,iter(())))), \

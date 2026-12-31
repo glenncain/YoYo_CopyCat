@@ -567,11 +567,11 @@ class PixelTracks:
     scores: np.ndarray
     times: list
     spans: np.ndarray
-    size: tuple = (0,0)
     paths: list = field(default_factory=list)
     grip: str | None = None
     rays: list = field(default_factory=list)
     exposures: list = field(default_factory=list)
+    size: tuple = (0,0)
 
 
 POSE_FIELDS = ("points","scores","times","spans")
@@ -653,7 +653,7 @@ def extract_pixels(file, division, report=lambda n:None, *, save_frame=None, mar
         paths = [(x[source_frame],q[source_frame]) for x,q in sparse]
         rays = [cues[i] for i in source_frame]
         exposures = [unique[i] for i in source_frame]
-    return PixelTracks(plan,pts,scores,times,spans,(w,h),paths,grip,rays,exposures)
+    return PixelTracks(plan,pts,scores,times,spans,paths,grip,rays,exposures,(w,h))
 
 
 def annotation_candidates(data, division):
@@ -713,7 +713,7 @@ def pose_tracks(file, report, cache=None):
     path = cache and cache/f"{digest(Path(file))}-{CATALOG['pose']['sha256'][:16]}-{runtime.VERSION}.npz"
     if path and path.is_file():
         with open_video(file) as (plan, _), np.load(path, allow_pickle=False) as data:
-            return PixelTracks(plan,*(data[key] for key in POSE_FIELDS),tuple(data["size"].tolist()))
+            return PixelTracks(plan,*(data[key] for key in POSE_FIELDS),size=tuple(data["size"].tolist()))
     data = extract_pixels(file,None,report)
     if path:
         path.parent.mkdir(parents=True,exist_ok=True)
