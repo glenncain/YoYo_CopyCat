@@ -83,6 +83,9 @@
     <div class="panelTitle"><h2><i data-lucide="layers"></i>显示设置</h2></div>
     <label title="关闭后仍显示双手"><i data-lucide="person-standing"></i>人物模型<input type="checkbox" role="switch" data-layer="rig" checked></label>
     <label><i data-lucide="spline"></i>悠悠球绳<input type="checkbox" role="switch" data-layer="cord" checked></label>
+    <label title="只改变画面粗细，不影响绳长和接触计算"><i data-lucide="pen-line"></i>绳线粗细<select id="cordWidth">
+      <option value="fine">实际</option><option value="medium" selected>加粗</option><option value="bold">特粗</option>
+    </select></label>
     <label><i data-lucide="orbit"></i>运动轨迹<input type="checkbox" role="switch" data-layer="trail" checked></label>
     <label><i data-lucide="grid-3x3"></i>空间网格<input type="checkbox" role="switch" data-layer="grid" checked></label>
   </section>

@@ -5,9 +5,9 @@ import {studio} from './scene.js'
 import {corrector} from './correct.js'
 import {createIcons,Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,
   StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
-  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move} from 'lucide'
+  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move,PenLine} from 'lucide'
 const icons={Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,StepBack,Play,Pause,
-  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move}
+  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move,PenLine}
 const paint=()=>createIcons({icons})
 const $=s=>document.querySelector(s)
 const all=s=>[...document.querySelectorAll(s)]
@@ -524,6 +524,11 @@ click('expand',async()=>{if(document.fullscreenElement)await document.exitFullsc
 seek.oninput=()=>{pause();render(Number(seek.value))}
 all('[data-view]').forEach(el=>el.onclick=()=>{selectView(el.dataset.view);viewer.view(el.dataset.view)})
 all('[data-layer]').forEach(el=>el.onchange=()=>{viewer.settings[el.dataset.layer]=el.checked;if(clip)viewer.show(now)})
+$('#cordWidth').onchange=event=>{
+  viewer.settings.cordWidth=event.target.value
+  if(clip)viewer.show(now)
+  api('preferences?cord='+event.target.value,{method:'POST'}).catch(e=>toast(e.message))
+}
 click('zoomIn',()=>viewer.zoom(.8));click('zoomOut',()=>viewer.zoom(1.25))
 click('hands',()=>{selectView('home');viewer.view('hands')})
 click('reset',()=>{selectView('home');viewer.view()})
@@ -544,6 +549,7 @@ async function init(){
   all('[data-lang]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.lang===prefs.language)))
   updateStatus(prefs)
   viewer=studio($('#stage'),models)
+  $('#cordWidth').value=viewer.settings.cordWidth=prefs.cord
   const params=new URLSearchParams(location.search)
   const key=params.get('clip')
   const selected=rows.find(row=>row.id===key)

@@ -504,6 +504,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
     """Fit the tracking mesh, then resolve all ten fingers before export."""
     from copycat.physics.surface import solve_surfaces
     from copycat.physics.length import path_length, validate_options
+    from copycat.physics.tension import tighten
     validate_options(division,length_mode,cord_lengths)
     if not DIVISIONS[division]["lengthSolver"]:
         for index in range(len(frames[0]["strings"])):
@@ -522,6 +523,9 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
                 except ValueError as exc:
                     failures[i] = exc
         failures.check()
+    # Points laid out before the fit are deliberate turns, not spare material.
+    turns = [[[np.array(p,float) for p in path[1:-1] if not isinstance(p,(str,dict))]
+              for path in f["strings"]] for f in frames]
     totals = _fit_material(frames,division,calibration,adaptive,cord_lengths)
     if refine_hands:
         from copycat.physics.fingers import articulate
@@ -531,6 +535,9 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
         wound = np.array([f["wound"][index] for f in frames])
         solve_surfaces(frames,index,None if inferred else total-wound,
                        calibration=calibration.ropes[index] if calibration else None,adaptive=adaptive)
+        if adaptive:
+            tighten(frames,index,division,[row[index] for row in turns],
+                    calibration.ropes[index] if calibration else None)
     for i,frame in enumerate(frames):
         limits = [None if inferred else total-frame["wound"][k] for k,total in enumerate(totals)]
         solve_strands(frame,limits,adaptive,division=division,

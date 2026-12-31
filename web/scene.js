@@ -15,6 +15,10 @@ const blue = material(0x1753f6,.52,.23), black = material(0x202c42,.3)
 const porcelain = material(0xe6ebf3,.09,.45)
 const orange = new T.MeshBasicMaterial({color:0xff6415})
 const cordsByIndex=[{name:'橙绳',color:orange.color},{name:'青绳',color:new T.Color(0x008981)}]
+// The protocol cord is about a pixel wide in a full-body view. Draw it thicker
+// with a dark rim. Contacts, lengths and clearances keep the real diameter.
+export const cordWidths={fine:1,medium:3.5,bold:6}
+const rimWidth=1.45
 const sphere = new T.SphereGeometry(1,24,16), cylinder = new T.CylinderGeometry(1,1,1,14)
 function material(color,metalness=.13,roughness=.38) {
   return new T.MeshStandardMaterial({color,metalness,roughness})
@@ -95,11 +99,13 @@ function makeHand(root,i) {
 // Render a chain of capsules at the solver's exact nodes. Round joins
 // close gaps at sharp bends without cutting a corner through a finger.
 function makeCord(group) {
-  const cap=new T.SphereGeometry(cordRadius,12,8)
+  const cap=new T.SphereGeometry(1,12,8)
   const material=new T.MeshBasicMaterial()
+  const edge=new T.MeshBasicMaterial({color:0x16213a,side:T.BackSide})
+  const rims=[cylinder,cap].map(shape=>shape.clone().scale(rimWidth,shape===cap?rimWidth:1,rimWidth))
   const transform=new T.Object3D(),center=new T.Matrix4()
-  let links,joints,capacity=0
-  return paths=>{
+  let links,joints,outlines,capacity=0
+  return (paths,radius)=>{
     const count=paths.reduce((sum,p)=>sum+p.length,0)
     if(!capacity||count>capacity){
       for(const old of group.children.slice()){
@@ -117,23 +123,32 @@ function makeCord(group) {
         mesh.castShadow=true
         group.add(mesh)
       }
+      outlines=[links,joints].map((mesh,i)=>{
+        const outline=new T.InstancedMesh(rims[i],edge,capacity)
+        outline.instanceMatrix=mesh.instanceMatrix
+        outline.frustumCulled=false
+        group.add(outline)
+        return outline
+      })
     }
     let n=0,m=0
     for(const [index,path] of paths.entries()){
       for(let i=1;i<path.length;i++){
         if(path[i].distanceToSquared(path[i-1])<1e-16)continue
-        between(transform,path[i-1],path[i],cordRadius)
+        between(transform,path[i-1],path[i],radius)
         transform.updateMatrix()
         links.setColorAt(n,cordsByIndex[index].color)
         links.setMatrixAt(n++,transform.matrix)
         if(i+1<path.length){
           joints.setColorAt(m,cordsByIndex[index].color)
-          joints.setMatrixAt(m++,center.makeTranslation(path[i]))
+          joints.setMatrixAt(m++,center.makeScale(radius,radius,radius).setPosition(path[i]))
         }
       }
     }
     links.count=n
     joints.count=m
+    outlines[0].count=n
+    outlines[1].count=m
     links.instanceMatrix.needsUpdate=joints.instanceMatrix.needsUpdate=true
     links.instanceColor.needsUpdate=joints.instanceColor.needsUpdate=true
   }
@@ -455,7 +470,7 @@ export function studio(container,models,{panorama=false}={}){
   const pool={}
   for(const profile in models.profiles)
     pool[profile]=[0,1].map(i=>yoyo(models.profiles[profile],i))
-  const settings={rig:true,trail:true,cord:true,grid:true}
+  const settings={rig:true,trail:true,cord:true,grid:true,cordWidth:'medium'}
   const controls=new OrbitControls(camera,renderer.domElement)
   controls.enabled=!panorama
   controls.minDistance=.15;controls.maxDistance=6
@@ -592,14 +607,15 @@ export function studio(container,models,{panorama=false}={}){
     })
     cords.visible=settings.cord
     if(settings.cord){
+      const radius=cordRadius*cordWidths[settings.cordWidth]
       // Retain protocol lengths for the HUD. Apply the bearing radius
       // only to the display geometry after interpolation.
       if(division.surfacePlayback){
         const pose=Object.fromEntries(['body','L','R','balls','axes'].map(key=>
           [key,f[key].map(v=>v.toArray())]))
         drawCord(f.strings.map((route,j)=>surfacePath(route.map(p=>p.toArray()),j,{...pose,...f.contacts[j]},
-          models.profiles[division.profile],mountAt(turns,j,idx,x)).map(vec)))
-      }else drawCord(f.strings)
+          models.profiles[division.profile],mountAt(turns,j,idx,x)).map(vec)),radius)
+      }else drawCord(f.strings,radius)
     }
     trails.visible=settings.trail
     let used=0

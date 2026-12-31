@@ -29,7 +29,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
 | [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
-| [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface` |
+| [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface`、`tension` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
 | [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js`、`correct.js` |
 | [models/](../models/) | 推理权重和几何参数 | `manifest.json` 提供统一骨架、球型尺寸、配重和组别映射 |
@@ -213,7 +213,7 @@ L 是当前折线的三维弧长，B 是扣除卷绕后的放出预算。求解�
 - `armcord.hand_shell_gaps` 根据 `rig.handShell` 检查整段绳线与腕部、掌面和拇指根部的净距。`fingers.hand_shell_penetrations` 只豁免本绳系绳关节内的连续出线，按手侧和绳序报告最深穿透。各组的 `fitSurfaceLength` 按两端相邻边到掌面、腕部和拇指根部的净距限制球槽长度补偿，不依赖绕腕标记。各组共用 `ballcheck.sweep_review`，按相对弧长对齐相邻两次绘制的折点，在两条绳路与手姿的中间位置复用掌面和指骨检查。结果分别写入 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，按绳序、源帧区间和手侧或手指保留最深记录。穿入超过一个绳径时记录为换侧复核项，滑绳或快速绕行可能使中间位置偏离真实路径。用[掌面与手腕诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)区分源帧、帧间中心线与球槽补偿后的实际绘制绳。
 - `armcord.hand_lower_gaps(body, hand, side=side)` 和 `forearm_lower_gaps(body, side)` 分别检查手、前臂与下半身的净距。每行对应一个下半身碰撞体，每列对应一段手部或前臂几何，单位为米。指段按整段胶囊检查，掌壳和前臂按相邻截面的支撑面检查。尺寸与播放器共用 `rig.handShell`、`geometry.fingerRadiiMm`、`rig.forearmRadii` 和 `rig.limbShell`。后者的轮廓行依次为近端半径系数、远端半径系数、相对骨段中点的轴向位置（以骨长为单位）。诊断按左右侧输出源帧和指定时刻的毫米值，只供复核姿态。
 - 求解器按从绳头量起的弧长配对粒子，双向扫描后在冲突处做三帧联合求解。按画面模式把放出长度用作上限，严格守恒模式要求等长。[直股诊断](rope-reconstruction.md)区分标注误差、求解形状和播放器插值。跳转或反向拖动不依赖上一张渲染画面。
-- 左上角的长度按协议中心线计算。绘制时绳线绕过球壳、与轴承相切，优先用自由段里的松量补偿长度差。双球回放用绳色区分两条读数。空间或松量不足时仍会有残差。球面绕行、遮挡深度及绳结顺序属于估计。
+- 左上角的长度按协议中心线计算。绘制时绳线绕过球壳、与轴承相切，优先用自由段里的松量补偿长度差。双球回放用绳色区分两条读数。空间或松量不足时仍会有残差。球面绕行、遮挡深度及绳结顺序属于估计。 “绳线粗细”只放大画面里的绳线并加深色描边，接触、长度和避让仍按 `cordDiameterMm` 计算，选择保存在 `preferences.json`。
 - 头部用双耳中点处半径 121 毫米的球包住旋转后的头壳和耳部。球和 5A 配重按相邻帧的相对运动求投影最近点，重叠时沿镜头方向留出间隙。1A、4A、5A 标定求解把头部、颈部、胸壳、锁骨、肩头、双臂、腰臀、双腿和鞋放在同一次绳长投影中，按整条线段检查，固定挂点，并用播放器插值回查帧间。有限采样仍可能漏掉极短的穿插。
 - 头、颈、肩、锁骨半径及胸壳旋转轮廓由 `manifest.rig` 提供。胸壳的分离面包围整个椭圆截面，取每段两个端点对同一平面的较小净距，再选分离最远的平面。该保守值在长弦、腰部凹陷及锁骨端部可能低估间隙。球槽绘制补偿沿用同一组分离面，限制每个端点的可移动距离。
 - `armcord.body_gaps` 把腰臀、双腿和鞋归入 `LOWER_BODY`，与胸肩 `TORSO` 分开报告。腰部、骨盆和鞋用随姿态旋转的椭球，大腿和小腿沿骨轴分段包围，尺寸取自 `manifest.rig`。所有组别均可检查源帧、帧间和实际绘制绳。`lowerBodyFailedSeconds` 分别记录帧间中心线和实际绘制绳出现负净距的采样秒数。`ballSurface.lowerBodySweepReview` 在相邻绘制绳的弧长对应点与身体姿态的中间位置检查整段绳，按绳序、源帧区间和下半身部位保留最深项，沿用掌面换侧的一个绳径阈值。手与前臂按骨架侧独立复核，`subframes.handLowerBodyReviewSeconds` 每个负净距时刻只记录一次。

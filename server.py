@@ -369,18 +369,21 @@ def status():
     prefs = runtime.read("preferences.json")
     return dict(version=runtime.VERSION, bootstrap=str(runtime.BOOTSTRAP), ready=runtime.ready(),
                 welcome=not prefs.get("welcomed"), language=prefs.get("language", "zh"),
+                cord=prefs.get("cord", "medium"),
                 update=latest and latest["version"], published=published,
                 repository=runtime.PACKAGE["repository"], email=runtime.PACKAGE["author"]["email"])
 
 
 @app.post("/api/preferences")
-def preferences(language: str | None = None, welcomed: bool = False):
+def preferences(language: str | None = None, welcomed: bool = False, cord: str | None = None):
     with library_lock:
         prefs = runtime.read("preferences.json")
         if language in ("zh", "en"):
             prefs["language"] = language
         if welcomed:
             prefs["welcomed"] = True
+        if cord in ("fine", "medium", "bold"):
+            prefs["cord"] = cord
         runtime.store("preferences.json", prefs)
     icon = getattr(app.state, "icon", None)
     if icon and language:

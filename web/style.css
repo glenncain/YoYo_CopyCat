@@ -107,6 +107,7 @@ h2 svg.lucide{width:21px;height:21px;color:#384b6b}
 .layers .panelTitle{margin-bottom:14px}
 .layers label{gap:12px;font-size:14px;height:clamp(34px,4.7vh,46px);cursor:pointer;color:#374660}
 .layers label svg{color:#73829b;width:18px}
+.layers select{margin-left:auto;height:28px;padding:0 6px;border-radius:7px;background:#f1f4f9;font-size:13px;font-weight:600}
 .layers input{appearance:none;width:34px;height:20px;margin:0 0 0 auto;background:#ccd4e1;border-radius:16px;padding:3px}
 .layers input:checked{background:var(--blue)}
 .layers input:before{content:"";display:block;width:14px;height:14px;border-radius:50%;background:white;box-shadow:0 1px 3px #2034752b}

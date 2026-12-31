@@ -98,7 +98,7 @@ class Desktop(unittest.TestCase):
 
     def test_agent_and_preferences(self):
         self.assertTrue(self.client.get("/api/status").json()["welcome"])
-        self.client.post("/api/preferences?language=en&welcomed=true")
+        self.client.post("/api/preferences?language=en&welcomed=true&cord=bold")
         self.assertFalse(runtime.ready())
         cfg = runtime.configure("local")
         self.assertTrue(cfg["ready"])
@@ -110,7 +110,7 @@ class Desktop(unittest.TestCase):
         status = self.client.get("/api/status").json()
         self.assertTrue(status["ready"])
         self.assertFalse(status["welcome"])
-        self.assertEqual(status["language"], "en")
+        self.assertEqual((status["language"], status["cord"]), ("en", "bold"))
         skill.unlink()
         self.assertFalse(runtime.ready())
 
