@@ -14,20 +14,24 @@ WRIST_SEGMENTS = RIG["wristSegments"]
 LIMBS = ("LUpperArm","LForearm","RUpperArm","RForearm")
 
 
-def wrist_arc(body,side,along,entry,exit_angle):
-    """Material-ordered contact on a moving, tapered forearm, in degrees."""
-    j = 7+"LR".index(side)
-    elbow,wrist = np.asarray(body)[[j,j+2]]
-    axis = wrist-elbow
+def sleeve_arc(body,side,along,entry,exit_angle,*,limb="wrist"):
+    """Material-ordered contact on a moving, tapered arm bone, in degrees.
+
+    The distance runs from the wrist to the elbow, or from the elbow to the shoulder.
+    """
+    bone = 0 if limb=="upperArm" else 1
+    j = 5+2*bone+"LR".index(side)
+    near,far = np.asarray(body)[[j,j+2]]
+    axis = far-near
     right = np.cross([0.,1.,0.],axis)
     if np.linalg.norm(right)<1e-8:
-        raise ValueError("前臂竖直或长度为零，无法确定绕腕起始方向")
+        raise ValueError("手臂竖直或长度为零，无法确定绕腕或绕上臂的起始方向")
     right /= np.linalg.norm(right)
     up = np.cross(axis/np.linalg.norm(axis),right)
-    center = wrist-along*axis
+    center = far-along*axis
     angles = np.radians(np.linspace(entry,exit_angle,WRIST_SEGMENTS+1))[:,None]
     # Keep even the inside of each chord outside the collision capsule.
-    radius = np.interp(along,[0.,1.],RADII[1,::-1])
+    radius = np.interp(along,[0.,1.],RADII[bone,::-1])
     radius = (radius+.004)/np.cos((angles[-1,0]-angles[0,0])/(2*WRIST_SEGMENTS))
     return center+radius*(np.cos(angles)*right+np.sin(angles)*up)
 

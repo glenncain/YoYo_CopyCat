@@ -24,7 +24,7 @@ description: 分析、修订或校验 1A–5A 悠悠球视频与回放时使用�
 | 判断遮挡、重合、回股、搭指和滑移 | 全部。读[原片观察](references/LINE_EVIDENCE.md#观察记录)和[指面标注](references/CALIBRATION.md#指面标注)。双绳分别标时间线 |
 | 写时间线、查工程窗口、修改路线或轨迹 | 全部。读[工程编辑](references/EDITING.md#修改分层工程)。独立观测表可单独[补描](references/EDITING.md#修改观测表) |
 | 指定股归属、拟合权重、留出集和直股，比较两版报告 | 全部。读[逐线证据](references/LINE_EVIDENCE.md)、[直股和配对](references/CALIBRATION.md#直股和配对)与[报告对照](references/DIAGNOSTICS.md#比较两版原片验收报告) |
-| 标注绕行或排查穿插 | 双绳用[绕腕](references/DUAL.md#双绳绕腕)，全部可用[后颈、过肘与腿下](references/CALIBRATION.md#身体绕行)。全部可查[几何诊断](references/DIAGNOSTICS.md) |
+| 标注绕行或排查穿插 | 双绳和配重组用[绕上臂与绕腕](references/CALIBRATION.md#绕上臂与绕腕)，双绳另见[绕腕](references/DUAL.md#双绳绕腕)，全部可用[后颈、过肘与腿下](references/CALIBRATION.md#身体绕行)。全部可查[几何诊断](references/DIAGNOSTICS.md) |
 | 改已有动作的步骤、导入导出 | 全部。读[步骤文字](references/EDITING.md#修改动作步骤)和[动作协议与接口](references/PROTOCOL.md) |
 
 ## 标准流程

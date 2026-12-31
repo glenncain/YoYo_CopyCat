@@ -7,7 +7,7 @@ from copycat.analysis.calibration import expand_routes, lay_cords, solve_cords
 from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.demo import hand
 from copycat.motion import MotionFile, RIG, ROOT
-from copycat.physics.armcord import WRIST_SEGMENTS, arm_gaps, hand_pair_gap, wrist_arc
+from copycat.physics.armcord import WRIST_SEGMENTS, arm_gaps, hand_pair_gap, sleeve_arc
 from copycat.physics.cord import FoldPoint, INTERLOCK_PROFILE, interlock
 from copycat.physics.fingers import audit
 from copycat.physics.length import path_length
@@ -46,7 +46,7 @@ class WristArc(unittest.TestCase):
         for i,side in enumerate("LR"):
             for turn in (270,-270,359,-359):
                 with self.subTest(side=side,turn=turn):
-                    points = wrist_arc(body,side,.4,0,turn)
+                    points = sleeve_arc(body,side,.4,0,turn)
                     self.assertEqual(len(points),WRIST_SEGMENTS+1)
                     np.testing.assert_allclose(points[:,2],.6*RIG["forearm"])
                     x,y,_ = (points-body[9+i]).T
@@ -59,7 +59,7 @@ class WristArc(unittest.TestCase):
         for y in (0.,RIG["forearm"]):
             body[9,1] = y
             with self.assertRaisesRegex(ValueError,"绕腕"):
-                wrist_arc(body,"L",.2,0,90)
+                sleeve_arc(body,"L",.2,0,90)
 
     def test_moving_wrap_survives_material_and_surface_solve(self):
         plan = CalibrationPlan(project())
@@ -83,7 +83,7 @@ class WristArc(unittest.TestCase):
             path = f["strings"][0]
             self.assertEqual((path[0],path[-1]),("R10","Y0"))
             points = np.asarray(path[1:-1])
-            expected = wrist_arc(body[i],"L",.3+.1*i,190-10*i,10-10*i)
+            expected = sleeve_arc(body[i],"L",.3+.1*i,190-10*i,10-10*i)
             start = np.linalg.norm(points-expected[0],axis=1).argmin()
             np.testing.assert_allclose(points[start:start+len(expected)],expected,atol=1e-6)
             for k,route in enumerate(f["strings"]):

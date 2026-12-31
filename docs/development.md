@@ -78,9 +78,9 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 
 未标定时，`looping` 使 2A 保持从中指到本球的直连，球靠近另一只手时也不自动添加搭指或搭轴。双绳各自调用 `phase_schedule`，仅尝试识别片头出球和片尾回收。标定时由同一函数展开两组 `phases`，支持[连续回旋中的错拍收放](../skills/yoyo-analysis/references/DUAL.md#连续回旋)。
 
-2A、3A 的 `tracks[k].bodyWraps` 还接受 [wrist 绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)。`WristWrap` 要求各关键帧的包角同号，绝对值大于零且小于一圈。`CalibrationPlan` 检查名称、时钟和展开后的节点数，并计算穿套点在展开后路线中的位置。`reconstruct_cords` 根据当前前臂姿态调用 `armcord.wrist_arc`，将路线中的名称替换为从入线到出线的三维折线。弧段计入本绳长度，动作文件沿用 `yoyo/4` 的 `strings`。
+双绳组和配重组的 `tracks[k].bodyWraps` 还接受 [upperArm 绕上臂和 wrist 绕腕](../skills/yoyo-analysis/references/CALIBRATION.md#绕上臂与绕腕)。`SleeveWrap` 要求各关键帧的包角同号，绝对值大于零且小于一圈。`CalibrationPlan` 检查名称、时钟和展开后的节点数，并计算穿套点在展开后路线中的位置。`lay_cords` 根据当前手臂姿态调用 `armcord.sleeve_arc`，将路线中的名称替换为从入线到出线的三维折线。弧段计入本绳长度，动作文件沿用 `yoyo/4` 的 `strings`。
 
-单绳和双绳标定共用 `ArmPose` 的手掌转角 `handYaw` 和肘部观测 `elbows`。腕弧采样段数和手臂避让半径由清单的 `rig.wristSegments`、`rig.armGuardRadii` 提供。播放器按材料顺序匹配垂直于同侧前臂的完整圆弧，在移动的前臂截面上插值入绳角、包角和半径，避免换位时将弧线拉成穿过手腕的弦。
+单绳和双绳标定共用 `ArmPose` 的手掌转角 `handYaw` 和肘部观测 `elbows`。腕弧采样段数和手臂避让半径由清单的 `rig.wristSegments`、`rig.armGuardRadii` 提供。播放器按材料顺序匹配垂直于同侧上臂或前臂的完整圆弧，在移动的手臂截面上插值入绳角、包角和半径，避免换位时将弧线拉成穿过手腕的弦。
 
 每条轨迹可用 `fingerReturns` 标记本球绕指回股。`RopePlan` 按绳序检查首尾两次访问的球轴，`fit_return` 先预留两条短股的长度，再对前段调用 `fit_slack`，保留双绳导向点和穿套点。指面求解仍由 `surface.py` 完成。测试见 [双绳标定](../tests/test_paired_calibration.py)，覆盖双侧同时下压时的实际绘制间距。
 

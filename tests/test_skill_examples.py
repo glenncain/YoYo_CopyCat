@@ -4,7 +4,7 @@ import re
 import shlex
 import unittest
 
-from copycat.analysis.calibration_spec import ElbowWrap, TIED_ONLY, NeckWrap, RouteKey
+from copycat.analysis.calibration_spec import ElbowWrap, TIED_ONLY, NeckWrap, RouteKey, SleeveWrap
 from copycat.analysis.draft import Reading
 from copycat.analysis.project import Assignment, LineRule, resolve
 from copycat.analysis.timeline import Timeline, compile_timeline
@@ -45,7 +45,7 @@ class SkillExamples(unittest.TestCase):
         section = text.split("### 配重字段边界", 1)[1].split("\n#", 1)[0]
         labels = re.findall(r"^\| ([^|]+) \|", section, re.M)
         fields = re.findall(r"`(\w+)`", " ".join(labels))
-        self.assertCountEqual(fields, TIED_ONLY | {"fingerPoses"})
+        self.assertCountEqual(fields, TIED_ONLY)
 
     def test_workflow_commands(self):
         cli = parser()
@@ -125,7 +125,8 @@ class SkillExamples(unittest.TestCase):
             self.assertIn(mark.line, reading.lines)
 
     def test_layered_routes_and_release(self):
-        tied, body, free_end, freehand = examples("CALIBRATION")
+        tied, body, sleeve, free_end, freehand = examples("CALIBRATION")
+        self.assertEqual(SleeveWrap.model_validate(sleeve["bodyWraps"]["wrap"]).type,"upperArm")
         wraps = body["bodyWraps"]
         self.assertEqual(NeckWrap.model_validate(wraps["nape"]).entry,"R")
         self.assertEqual(ElbowWrap.model_validate(wraps["sleeve"]).entry,"back")

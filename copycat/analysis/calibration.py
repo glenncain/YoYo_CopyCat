@@ -9,9 +9,10 @@ import numpy as np
 from copycat.motion import DIVISIONS, ROOT, Failures, FrameError
 from copycat.rig.hand import hand_pose, separate_wrapped_hands
 from copycat.rig.skeleton import arm_scale, filtered, lift_leg, normalize, reconstruct_body, solve_arm
+from copycat.analysis.calibration_spec import SLEEVES
 from copycat.analysis.project import resolve, sources
 from copycat.physics.cord import anchor, constrain, interlock
-from copycat.physics.armcord import elbow_arc, nape_arc, thigh_arc, wrist_arc
+from copycat.physics.armcord import elbow_arc, nape_arc, sleeve_arc, thigh_arc
 from copycat.physics.torso import chest_frame
 from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
@@ -260,7 +261,7 @@ def expand_routes(body, spec, project):
     # Outer surface of the non-throwing upper arm.
     # Observed support may slide between the sleeve and the elbow.
     if "armContact" in spec:
-        sh,el,sign = (5,7,1) if spec["hand"]=="R" else (6,8,-1)
+        sh,el,sign = (5,7,1) if spec["armContactSide"]=="L" else (6,8,-1)
         ratio,angle = np.split(interpolate(spec["armContact"],indices),2,axis=1)
         if np.any((ratio<0)|(ratio>1)):
             raise ValueError("臂上接触点必须位于肘和肩之间")
@@ -269,7 +270,7 @@ def expand_routes(body, spec, project):
         guides["arm"] = ratio*body[:,sh]+(1-ratio)*body[:,el]+offset
     if not DIVISIONS[spec["division"]].get("pairedCords"):
         guides = {key:values.round(5) for key,values in guides.items()}
-    wrists = {name:interpolate(row["keys"],indices) for name,row in wraps.items() if row["type"]=="wrist"}
+    wrists = {name:interpolate(row["keys"],indices) for name,row in wraps.items() if row["type"] in SLEEVES}
     paths = []
     for i in indices:
         path, route = [], []
@@ -279,7 +280,7 @@ def expand_routes(body, spec, project):
                 if k in lifts:
                     arc = nape_arc(body[i],wrap["entry"],lifts[k][i])
                 elif k in wrists:
-                    arc = wrist_arc(body[i].round(5),wrap["side"],*wrists[k][i])
+                    arc = sleeve_arc(body[i].round(5),wrap["side"],*wrists[k][i],limb=wrap["type"])
                 elif wrap["type"] == "thigh":
                     arc = thigh_arc(body[i],wrap["side"],wrap["entry"],wrap["along"])
                 else:

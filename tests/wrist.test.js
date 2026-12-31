@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import manifest from '../models/manifest.json' with {type:'json'}
 import {position,sampleCord} from '../web/cord.js'
-import {wristContacts,fitSurfaceLength} from '../web/contact.js'
+import {sleeveContacts,fitSurfaceLength} from '../web/contact.js'
 
 const {rig}=manifest
 const division=manifest.divisions['2A'],profile=manifest.profiles[division.profile]
@@ -92,7 +92,7 @@ test('an unbound bend near the wrist receives no circular contact pins',()=>{
     f.strings[1]=['L10','Y1']
     for(const route of f.strings){
       const keys=route.slice()
-      const hits=wristContacts(f.body,route.map(k=>position(f,k)),keys)
+      const hits=sleeveContacts(f.body,route.map(k=>position(f,k)),keys)
       assert.equal(hits?.size??0,0)
       assert.deepEqual(keys,route)
     }
@@ -108,7 +108,7 @@ test('a fold retracing an equal-radius arc is not a single wrist wrap',()=>{
   const route=f.strings[0],points=route.map(k=>position(f,k))
   points[steps+1]=points[steps-1]
   const keys=points.slice()
-  assert.equal(wristContacts(f.body,points,keys).size,0)
+  assert.equal(sleeveContacts(f.body,points,keys).size,0)
   assert.deepEqual(keys,points)
 })
 
@@ -191,5 +191,30 @@ test('a swept lead can leave the forearm even when its initial interpolation cut
   for(let i=1;i<path.length;i++)for(let k=0;k<=64;k++){
     const [x,y,z]=sub(mix(path[i-1],path[i],k/64),a.body[7])
     assert.ok(Math.hypot(x,y)>guard(z/rig.forearm)+manifest.cordDiameterMm/2000)
+  }
+})
+
+test('a free cord stays round a moving upper arm between exposures',()=>{
+  const freehand=manifest.divisions['5A'],ball=manifest.profiles[freehand.profile]
+  const pose=(t,turn)=>{
+    const body=Array(17).fill([2,2,2]),shoulder=[-.18,0,0],elbow=[-.18-rig.upperArm,0,0]
+    body[6]=shoulder
+    body[8]=elbow
+    const center=mix(elbow,shoulder,.5),r=(rig.armGuardRadii[0][0]+rig.armGuardRadii[0][1])/2+.006
+    const point=(i,r)=>{
+      const a=radians(turn-240*i/steps)
+      return [center[0],center[1]+r*Math.sin(a),center[2]+r*Math.cos(a)]
+    }
+    const knots=Array.from({length:steps+1},(_,i)=>point(i,r))
+    return {t,body,L:{},R:{},weight:point(0,.2),balls:[point(steps,.3)],strings:[['CW',...knots,'Y0']],
+      unresolved:[.3],axes:[freehand.defaultAxis]}
+  }
+  const a=pose(0,120),b=pose(1,150)
+  for(const x of [.25,.5,.75]){
+    const path=sampleCord(ball,a,b,0,x),center=mix(a.body[8],a.body[6],.5)
+    const ring=path.map(p=>Math.hypot(p[1]-center[1],p[2]-center[2]))
+      .filter(r=>r<rig.armGuardRadii[0][0]+.03)
+    assert.ok(ring.length>=steps+1)
+    ring.forEach(r=>assert.ok(r>(rig.armGuardRadii[0][0]+rig.armGuardRadii[0][1])/2))
   }
 })

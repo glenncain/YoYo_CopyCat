@@ -361,11 +361,11 @@ function limits(path,pins,from,to,x,walls,reach,throat,wrapped){
   const free=path.map(p=>Math.max(0,Math.min(cap,...balls.map(b=>distance(p,b)-throat))))
   for(const i of pins)free[i]=0
   if(from.body&&to.body)for(const j of [5,6,7,8]){
-    // Active tapered guards handle the forearms on a wrist wrap. Freezing
+    // Active tapered guards handle the bones on a sleeve wrap. Freezing
     // a chord already inside the arm would prevent its outward correction.
-    if(wrapped&&j>=7)continue
+    if(wrapped?.has(bone(j)))continue
     const a=lerp(from.body[j],to.body[j],x),b=lerp(from.body[j+2],to.body[j+2],x)
-    const [r,s]=rig.armGuardRadii[j<=6?0:1]
+    const [r,s]=armRadii(j)
     for(let i=0;i+1<path.length;i++){
       const hit=approach(a,b,path[i],path[i+1],r+cap+.002)
       if(!hit)continue
@@ -467,23 +467,27 @@ export function pairedFolds(path,other,diameter){
 // length correction must not pull a solved bend back through the collar.
 const rig=manifest.rig
 
-// Wrist guides are ordinary yoyo/4 points. Only match complete circular
-// sections normal to a forearm, never a bend merely close to the wrist.
-export function wristContacts(body,points,keys){
+// Sleeve guides are ordinary yoyo/4 points. Only match complete circular
+// sections normal to an arm bone, never a bend merely close to the sleeve.
+// Left bones of the upper arms and forearms are 5 and 7. The right follow them.
+const bone=j=>j<7?5:7
+const armRadii=j=>rig.armGuardRadii[j<7?0:1]
+
+export function sleeveContacts(body,points,keys){
   const count=rig.wristSegments
   if(!body || points.length<count+3)return
   const contacts=new Map()
-  for(const j of [7,8]){
+  for(const j of [5,6,7,8]){
     if(!body[j]||!body[j+2])continue
-    const elbow=body[j],arm=sub(body[j+2],elbow),size=dot(arm,arm)
+    const near=body[j],arm=sub(body[j+2],near),size=dot(arm,arm)
     if(size<1e-12)continue
     let visit=0
     for(let i=1;i+count<points.length-1;i++){
       if(!Array.isArray(keys[i]))continue
-      const along=dot(sub(points[i],elbow),arm)/size
+      const along=dot(sub(points[i],near),arm)/size
       if(along<-.0001||along>1.0001)continue
-      const center=lerp(elbow,body[j+2],along),radius=distance(points[i],center)
-      const [a,b]=rig.armGuardRadii[1],gap=radius-(a+(b-a)*along)
+      const center=lerp(near,body[j+2],along),radius=distance(points[i],center)
+      const [a,b]=armRadii(j),gap=radius-(a+(b-a)*along)
       if(gap<0 || gap>.012)continue
       const length=distance(points[i],points[i+1])
       if(length<1e-7)continue
@@ -503,7 +507,7 @@ export function wristContacts(body,points,keys){
       }
       if(end<=i+count)continue
       for(let k=i;k<end;k++){
-        const key=keys[k]='wrist:'+j+':'+visit+':'+(k-i)
+        const key=keys[k]='sleeve:'+j+':'+visit+':'+(k-i)
         contacts.set(key,{j,along,radius,start,turn:turns[k-i]})
       }
       visit++
@@ -513,13 +517,13 @@ export function wristContacts(body,points,keys){
   return contacts
 }
 
-export function wristPoint(from,to,a,b,x){
-  const elbow=lerp(from.body[a.j],to.body[a.j],x)
-  const wrist=lerp(from.body[a.j+2],to.body[a.j+2],x)
-  const center=lerp(elbow,wrist,a.along+x*(b.along-a.along))
+export function sleevePoint(from,to,a,b,x){
+  const near=lerp(from.body[a.j],to.body[a.j],x)
+  const far=lerp(from.body[a.j+2],to.body[a.j+2],x)
+  const center=lerp(near,far,a.along+x*(b.along-a.along))
   // Rotate the entry once for the whole section. Mixing opposite radii
-  // directly would send every point through the wrist at the midpoint.
-  const arm=sub(wrist,elbow)
+  // directly would send every point through the bone at the midpoint.
+  const arm=sub(far,near)
   const axis=unit(Math.hypot(...arm)>1e-9?arm:sub(from.body[a.j+2],from.body[a.j]))
   function project(v){
     const h=dot(axis,v),r=v.map((p,i)=>p-h*axis[i])
@@ -611,10 +615,10 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
   for(const hand of [pose.L,pose.R]){
     if(hand.length===21)guards.push(...handGuards(hand,false))
   }
-  if(pose.pairedCords&&pose.L.length===21&&pose.R.length===21){
+  if(pose.L.length===21&&pose.R.length===21){
     const keys=source.slice()
-    const wrists=wristContacts(pose.body,source,keys)
-    if(wrists?.size)keys.forEach((key,i)=>{if(wrists.has(key))folds.add(source[i])})
+    const sleeves=sleeveContacts(pose.body,source,keys)
+    if(sleeves?.size)keys.forEach((key,i)=>{if(sleeves.has(key))folds.add(source[i])})
   }
   // Slack used to pay for one bearing must not be taken from the other
   // ball's projected rim or cross-mounted axle.
@@ -904,16 +908,18 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat,ha
   // with the same pins and material budget as a moving finger.
   const hands=handRoot!=null&&from.body&&to.body&&
     ['L','R'].every(s=>from[s]?.length===21&&to[s]?.length===21)
-  const wrapped=wrap&&hands
+  const wrapped=hands&&wrap?.size?new Set([...wrap.values()].map(c=>bone(c.j))):undefined
   if(from.body&&to.body){
     const body=from.body.map((p,i)=>lerp(p,to.body[i],x))
     const guards=headAndNeck(body).map(([a,b,radius])=>({a,b,radius,centers:[]}))
     if(hands){
-      const [r,s]=rig.armGuardRadii[1]
-      for(const [j,side] of [[7,'L'],[8,'R']]){
+      for(const [k,side] of [[0,'L'],[1,'R']]){
         const hand=from[side].map((p,i)=>lerp(p,to[side][i],x))
         guards.push(...handGuards(hand,handRoot===side+'10'))
-        if(wrapped)guards.push({a:body[j],b:body[j+2],radius:r+guardPad,taper:r-s,centers:[],wide:true})
+        for(const first of wrapped??[]){
+          const j=first+k,[r,s]=armRadii(j)
+          guards.push({a:body[j],b:body[j+2],radius:r+guardPad,taper:r-s,centers:[],wide:true})
+        }
       }
     }
     digits=digits.concat(guards,lowerObstacles(body))

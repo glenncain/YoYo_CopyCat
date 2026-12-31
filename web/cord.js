@@ -1,5 +1,5 @@
 import manifest from '../models/manifest.json' with {type:'json'}
-import {avoidDigits,bones,pairedFolds,supportPins,supportStacks,wristContacts,wristPoint} from './contact.js'
+import {avoidDigits,bones,pairedFolds,supportPins,supportStacks,sleeveContacts,sleevePoint} from './contact.js'
 
 // String contacts change at keyframes. Between them, move the free strand
 // up to (or away from) the contact without replacing the whole polyline.
@@ -165,8 +165,8 @@ function sourceCord(frame,index,paired) {
     }
     next=i
   }
-  const wrists=paired?wristContacts(frame.body,points,keys):undefined
-  const source={frame,paired,keys,points,foldPoints,wrists,stacks:supportStacks(route),length:arc(points).at(-1)}
+  const sleeves=sleeveContacts(frame.body,points,keys)
+  const source={frame,paired,keys,points,foldPoints,sleeves,stacks:supportStacks(route),length:arc(points).at(-1)}
   prepared.set(route,source)
   return source
 }
@@ -396,8 +396,8 @@ export function sampleCord(profile,from,to,index,x,{pairedCords=false,pinKeys}={
     })
     return points.slice()
   }
-  const {points:p,keys,length:before,foldPoints:fromFold,wrists:beforeWrist,stacks:left}=sourceCord(from,index,pairedCords)
-  const {points:q,keys:nextKeys,length:after,foldPoints:toFold,wrists:afterWrist,stacks:right}=sourceCord(to,index,pairedCords)
+  const {points:p,keys,length:before,foldPoints:fromFold,sleeves:beforeSleeve,stacks:left}=sourceCord(from,index,pairedCords)
+  const {points:q,keys:nextKeys,length:after,foldPoints:toFold,sleeves:afterSleeve,stacks:right}=sourceCord(to,index,pairedCords)
   const path=[mix(p[0],q[0],x)]
   const contacts=spans(keys,nextKeys,[...left,...right])
   const digits=bones(from,to,index,x)
@@ -439,8 +439,8 @@ export function sampleCord(profile,from,to,index,x,{pairedCords=false,pinKeys}={
     path.push(...span.slice(1))
     if(closing)pins.push(path.length-2)
     const key=keys[endA]
-    if(beforeWrist?.has(key)&&afterWrist?.has(key)){
-      path[path.length-1]=wristPoint(from,to,beforeWrist.get(key),afterWrist.get(key),x)
+    if(beforeSleeve?.has(key)&&afterSleeve?.has(key)){
+      path[path.length-1]=sleevePoint(from,to,beforeSleeve.get(key),afterSleeve.get(key),x)
     }
     if(supports.has(key) && pairs.get(key)===nextKeys[endB]){
       const point=supports.get(key)
@@ -464,8 +464,8 @@ export function sampleCord(profile,from,to,index,x,{pairedCords=false,pinKeys}={
   const limit=adaptive ? deployed+(1-x)*from.unresolved[index]+x*to.unresolved[index]
     : constrained ? deployed : Infinity
   const throat=profile.diameter*manifest.geometry.throatRatio/2000+manifest.geometry.grooveMarginMm/1000
-  const wrapped=!!(beforeWrist?.size||afterWrist?.size)
+  const wrapped=new Map([...beforeSleeve??[],...afterSleeve??[]])
   return avoidDigits(curve,pins,from,to,digits,x,limit,constrained&&!adaptive,throat,
-    adaptive||wrapped ? keys[0] : undefined,wrapped)
+    adaptive||wrapped.size ? keys[0] : undefined,wrapped)
 }
 

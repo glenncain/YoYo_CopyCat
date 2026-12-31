@@ -28,6 +28,7 @@ GuideTrack = list[tuple[Index, Number, Number]]
 GripSample = tuple[Index, Number, Number, Number, Number]
 Evidence = Annotated[str, Field(pattern=r"\S")]
 VisitId = Annotated[str, Field(pattern=r"^\S{1,64}$")]
+SLEEVES = ("wrist", "upperArm")
 FINGERS = {f"{side}{i}" for side in "LR" for i in range(1,21)}
 AXLES = {f"Y{k}" for k in range(max(d["count"] for d in DIVISIONS.values()))}
 PINS = FINGERS | AXLES
@@ -229,11 +230,11 @@ class Occlusion(Record):
     behind: list[tuple[Index, Index, Literal["L", "R", "head"]]] = []
 
 
-class WristWrap(Record):
-    type: Literal["wrist"]
+class SleeveWrap(Record):
+    type: Literal["wrist", "upperArm"]
     side: Side
     keys: list[tuple[Index, TrackScore, Number, Number]] = Field(min_length=1,
-        description="[帧, 从腕到肘的比例, 入绳角, 出绳角]。上方向叉乘肘至腕向量为零度，绕肘至腕轴按右手定则连续展开角度")
+        description="[帧, 比例, 入绳角, 出绳角]。wrist 的比例由腕到肘，upperArm 由肘到肩。上方向叉乘肩向手的骨轴为零度，绕该轴按右手定则连续展开角度")
     evidence: Evidence
 
     @model_validator(mode="after")
@@ -241,7 +242,7 @@ class WristWrap(Record):
         direction = self.keys[0][3]-self.keys[0][2]
         for i,_,a,b in self.keys:
             if not 0 < abs(b-a) < 360 or direction*(b-a)<=0:
-                raise ValueError(f"第 {i} 帧绕腕包角须同向且大于零、小于一圈")
+                raise ValueError(f"第 {i} 帧绕臂包角须同向且大于零、小于一圈")
         return self
 
 
@@ -282,11 +283,12 @@ class Relations(Record):
 class Geometry(Occlusion):
     axle: AxlePlan
     guides: dict[VisitId, GuideTrack] = {}
-    bodyWraps: dict[VisitId, Annotated[NeckWrap | ElbowWrap | ThighWrap | WristWrap, Field(discriminator="type")]] = {}
+    bodyWraps: dict[VisitId, Annotated[NeckWrap | ElbowWrap | ThighWrap | SleeveWrap, Field(discriminator="type")]] = {}
     curves: list[VisitId] = []
     guideDepthMm: list[tuple[Index, dict[str, Number]]] = Field(
         default_factory=list, description="逐帧相对球心的深度差（毫米，正值朝镜头）。实测区间标内部折点，非实测区间可标双绳局部导向点或自由绳尾 FREE")
     armContact: list[tuple[Index, Annotated[Number, Field(ge=0, le=1)], Number]] | None = None
+    armContactSide: Side | None = Field(None, description="配重组 armContact 所在手臂。固定系绳组取系绳手对侧，不填写")
     armTransfers: list[ArmTransfer] = []
     fingerReturns: list[FingerReturn] = []
 
@@ -502,7 +504,7 @@ def clip_spans(rows, lo, hi):
     return [(max(a,lo)-lo,min(b,hi)-lo,*rest) for a,b,*rest in rows if a<=hi and lo<=b]
 
 
-TIED_ONLY = {"guideDepthMm","armContact","armTransfers","fingerReturns","traced","armSide"}
+TIED_ONLY = {"guideDepthMm","armTransfers","traced"}
 
 
 class CalibrationPlan(Mapping):
@@ -524,13 +526,19 @@ class CalibrationPlan(Mapping):
         weight = division["counterweight"]
         if weight != (model.weight is not None) or (weight and len(model.weight)!=len(model.tracks[0].ball)):
             raise ValueError("配重与组别及球心帧数必须对应")
-        if weight and ("fingerPoses" in model.model_fields_set or model.tracks[0].model_fields_set & TIED_ONLY):
+        if weight and model.tracks[0].model_fields_set & TIED_ONLY:
             raise ValueError("配重路线不能使用固定系绳约束")
         if count == 1 and not weight:
             root = model.tracks[0].routes[0].nodes[0]
             if root not in ("R10","L10"):
                 raise ValueError("首帧绳路须从 R10 或 L10 开始")
             data["hand"] = root[0]
+        for track in self.tracks:
+            # A tied hand leaves only the other sleeve free to carry a strand.
+            if ("armContactSide" in track) != (weight and "armContact" in track):
+                raise ValueError("armContactSide 仅用于配重组，且须与 armContact 同时提供")
+            if "hand" in data:
+                track["armContactSide"] = "L" if data["hand"] == "R" else "R"
         data["depth"] = []
         for r in model.depth:
             if len(r.ballZ)!=count or (r.weightZ is not None)!=weight:
@@ -631,7 +639,7 @@ class CalibrationPlan(Mapping):
         if key in shared:
             return len(INTERLOCK_PROFILE)-1
         if key in track["bodyWraps"]:
-            return WRIST_SEGMENTS if track["bodyWraps"][key]["type"]=="wrist" else WRAP_SEGMENTS
+            return WRIST_SEGMENTS if track["bodyWraps"][key]["type"] in SLEEVES else WRAP_SEGMENTS
         return 10 if key in track["curves"] else 0
 
     def bind_track(self, s, division, shared, n):
@@ -658,9 +666,9 @@ class CalibrationPlan(Mapping):
         if wraps & guides:
             raise ValueError("身体绕行与像素导向点不能同名")
         for name,wrap in s["bodyWraps"].items():
-            if wrap["type"] == "wrist":
-                if not division.get("pairedCords"):
-                    raise ValueError("该组别不支持绕腕")
+            if wrap["type"] in SLEEVES:
+                if not (division.get("pairedCords") or division["counterweight"]):
+                    raise ValueError("该组别不支持绕腕或绕上臂")
                 check_keys(f"bodyWraps.{name}.keys",wrap["keys"],n)
             elif wrap["type"]=="neck":
                 check_keys(f"bodyWraps.{name}.lift",wrap["lift"],n)
