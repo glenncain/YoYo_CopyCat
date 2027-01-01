@@ -8,7 +8,7 @@
     "mean": [123.675,116.28,103.53], "std": [58.395,57.12,57.375]
   },
   "cordDiameterMm": 1.1,
-  "counterweight": {"diameterMm":20, "boreDiameterMm":2},
+  "counterweight": {"diameterMm":20, "massGrams":12.4, "boreDiameterMm":2, "source":"https://yoyotricks.com/shop/ball-counterweight"},
   "geometry": {"axleRadiusMm":4, "fingerGuardMm":7.45, "fingerRadiiMm":[11,9.5,9.5,9.5,8],
     "grooveMarginMm":0.4, "throatRatio":0.37, "wallMidWidthRatio":0.32, "maxFlareSlope":0.55},
   "rig": {"shoulders":0.395,"hips":0.212,"torso":0.493,"thigh":0.45,"shin":0.44,"ears":0.176,"upperArm":0.31,"forearm":0.265,"palm":0.089,
@@ -36,9 +36,9 @@
     },
     "fingers":[[0.039,0.031,0.026],[0.041,0.026,0.019],[0.045,0.029,0.021],[0.042,0.027,0.019],[0.033,0.021,0.017]]},
   "profiles": {
-    "butterfly":{"diameter":56,"width":44.4,"gap":4.7,"wallMidRatio":0.66,"source":"https://yoyofactory.com/products/shutter-yoyo"},
-    "loop":{"diameter":58.79,"width":33.9,"gap":1.95,"wallMidRatio":0.94,"source":"https://yoyofactory.com/en-ca/products/loop-720-yoyo"},
-    "wide":{"diameter":77.09,"width":59.05,"gap":2.5,"wallMidRatio":0.52,"source":"https://yoyofactory.com/products/flight-yoyo"}
+    "butterfly":{"massGrams":65.5,"diameter":56,"width":44.4,"gap":4.7,"wallMidRatio":0.66,"source":"https://yoyofactory.com/products/shutter-yoyo"},
+    "loop":{"massGrams":50.9,"diameter":58.79,"width":33.9,"gap":1.95,"wallMidRatio":0.94,"source":"https://yoyofactory.com/en-ca/products/loop-720-yoyo"},
+    "wide":{"massGrams":74.82,"diameter":77.09,"width":59.05,"gap":2.5,"wallMidRatio":0.52,"source":"https://yoyofactory.com/products/flight-yoyo"}
   },
   "divisions":{
     "1A":{"label":"单手线上","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true},

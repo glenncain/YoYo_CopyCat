@@ -5,9 +5,9 @@ import {studio} from './scene.js'
 import {corrector} from './correct.js'
 import {createIcons,Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,
   StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
-  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move,PenLine} from 'lucide'
+  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move,PenLine,Gauge} from 'lucide'
 const icons={Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,StepBack,Play,Pause,
-  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move,PenLine}
+  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy,Move,PenLine,Gauge}
 const paint=()=>createIcons({icons})
 const $=s=>document.querySelector(s)
 const all=s=>[...document.querySelectorAll(s)]
@@ -208,6 +208,7 @@ function showClip(key,data,original=false,at=0){
   $('#division').textContent=data.division
   $('#subtitle').textContent=t(models.divisions[clip.division].label)+' · '+t(clip.source==='estimate'?'单目估算':'Agent 导入')
   if(clip.frames[0].unresolved)$('#subtitle').textContent+=' · '+t('按画面')
+  $('#tension').hidden=!clip.frames[0].tension
   $('#duration').textContent=precise(clip.duration)
   seek.max=clip.duration
   $('#steps').innerHTML=clip.steps.map((s,i)=>'<button class="step"><span class="number">'+(i+1)+'</span><b>'+esc(t(s.title))+'</b><time>'+precise(s.t)+'</time><small>'+esc(t(s.note))+'</small></button>').join('')

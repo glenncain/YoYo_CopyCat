@@ -11,12 +11,15 @@ import numpy as np
 from copycat.analysis.calibration_spec import route_pins
 from copycat.checks.linecheck import distances, path_pins, project_points, samples
 from copycat.checks.straight import MIN_RUN_PX, STROKE_PX
-from copycat.motion import reference
+from copycat.motion import ball_profile, material_pins, reference
 from copycat.physics.armcord import body_gaps, hand_shell_gaps
 from copycat.physics.collision import ball_radius
-from copycat.physics.cord import anchor
+from copycat.physics.cord import anchor, arc
+from copycat.physics.length import path_length
 from copycat.physics.fingers import DISPLAY, finger_distances, incident_edges
+from copycat.physics.drape import drape, resample
 from copycat.physics.dynamics import digits
+from copycat.physics.forces import GRAVITY, RIM, SLACK, read_forces
 from copycat.physics.surface import RADII
 
 # A straightened strand may miss the traced one by a hand-drawn stroke's error.
@@ -30,10 +33,9 @@ STEPS = 24
 MARGIN = 1e-6
 SKIN = .00025
 PULLS = 80
+LEVERAGE = .01
 # A deliberate turn is matched to the nearest point of the fitted cord.
 TURN = .02
-# The points this close to the rim of a visited ball belong to its groove.
-RIM = .002
 # Bends enter and leave over this many exposures.
 EASE = 2
 
@@ -94,6 +96,29 @@ class Obstacles:
         return np.concatenate([rows[0].min(1) for rows in self.contacts(xyz,a,b)])
 
 
+def settle(p, a, b, obstacles):
+    """Repeat until nothing cuts into an obstacle any more."""
+    for _ in range(PULLS):
+        if not clear(p,a,b,obstacles):
+            break
+
+
+def clear(p, a, b, obstacles):
+    """Push every link out of what it cuts into. Tell whether any did."""
+    moved = False
+    for gap,along,normal in obstacles.contacts(p,a,b):
+        row,col = np.nonzero(gap < SKIN)
+        for r,c in zip(row,col):
+            u = along[r,c]
+            shares = np.array([1-u if c else 0.,u if a+c+1 < b else 0.])
+            size = shares@shares
+            # Next to a fixed end a link has no leverage to get out of the way.
+            if size > LEVERAGE:
+                p[a+c:a+c+2] += shares[:,None]*normal[r,c]*(SKIN-gap[r,c])/size
+                moved = moved or gap[r,c] < 0
+    return moved
+
+
 def pull(xyz, a, b, obstacles):
     """Shorten one flight like a string under tension that slides on its obstacles."""
     p = xyz.copy()
@@ -118,16 +143,11 @@ def pull(xyz, a, b, obstacles):
             p[a+1:b][part] = goal[part]
         move = p[a:b+1]-old
         p[a:b+1] = old+move*np.minimum(1,STEP/2/np.maximum(np.linalg.norm(move,axis=1),1e-12))[:,None]
-        for gap,along,normal in obstacles.contacts(p,a,b):
-            row,col = np.nonzero(gap < SKIN)
-            for r,c in zip(row,col):
-                u = along[r,c]
-                shares = np.array([1-u if c else 0.,u if a+c+1 < b else 0.])
-                size = shares@shares
-                if size > 1e-6:
-                    p[a+c:a+c+2] += shares[:,None]*normal[r,c]*(SKIN-gap[r,c])/size
+        clear(p,a,b,obstacles)
         if np.linalg.norm(p[a:b+1]-old,axis=1).max() < 2e-5:
             break
+    # The tension and the contacts balance slightly inside the obstacle.
+    settle(p,a,b,obstacles)
     return p
 
 
@@ -180,9 +200,7 @@ class Picture:
 def supports(frame, index, division, xyz, turns):
     """The runs between supports, cut at the deliberate turns."""
     path = frame["strings"][index]
-    pins = [j for j,key in enumerate(path) if isinstance(key,(str,dict,tuple))]
-    if pins[-1] != len(path)-1:
-        pins.append(len(path)-1)
+    pins = material_pins(path)
     for a,b in zip(pins,pins[1:]):
         # A cord leaving and reaching the same axle is an open loop, not a taut run.
         if isinstance(path[a],str) and path[a] == path[b]:
@@ -226,6 +244,20 @@ def enter(frame, path, before, xyz, a, b, guard):
     return ends
 
 
+def shares(xyz, a, b, move, obstacles, picture, limits):
+    """Which parts of a change neither the picture nor an obstacle forbids."""
+    size = np.linalg.norm(move,axis=1).max()
+    before = np.minimum(obstacles.gaps(xyz,a,b),0)-MARGIN
+    allowed = [0.]
+    for share in np.linspace(0,1,min(STEPS,int(np.ceil(size/STEP))+EASE)+1)[1:]:
+        trial = xyz.copy()
+        trial[a:b+1] += share*move
+        if (obstacles.gaps(trial,a,b) >= before).all() and all(
+                (row <= limit).all() for row,limit in zip(picture.errors(trial),limits)):
+            allowed.append(share)
+    return allowed
+
+
 def flights(frame, index, division, picture, turns=()):
     """Each free run with its taut shape and the shares of that change which are allowed."""
     path = frame["strings"][index]
@@ -243,15 +275,7 @@ def flights(frame, index, division, picture, turns=()):
         size = np.linalg.norm(move,axis=1).max()
         if size < 1e-4:
             continue
-        before = np.minimum(obstacles.gaps(xyz,a,b),0)-MARGIN
-        allowed = [0.]
-        for share in np.linspace(0,1,min(STEPS,int(np.ceil(size/STEP))+EASE)+1)[1:]:
-            trial = xyz.copy()
-            trial[a:b+1] += share*move
-            if (obstacles.gaps(trial,a,b) >= before).all() and all(
-                    (row <= limit).all() for row,limit in zip(picture.errors(trial),limits)):
-                allowed.append(share)
-        yield key,Flight(a,b,move,size,allowed)
+        yield key,Flight(a,b,move,size,shares(xyz,a,b,move,obstacles,picture,limits))
 
 
 class Flight(NamedTuple):
@@ -262,9 +286,10 @@ class Flight(NamedTuple):
     allowed: list
 
 
-def tighten(frames, index, division, turns, plan=None):
-    """Take unexplained slack out of one solved cord. The rest stays unresolved."""
+def tighten(frames, index, division, turns, plan=None, budgets=None):
+    """Straighten what is under tension and let go of what is not."""
     skip = plan.traced.keys() | plan.returns.keys() | plan.transfers if plan else ()
+    forces = read_forces(frames,index,division)
     rows = [{} if i in skip else dict(flights(f,index,division,Picture(plan,i,f),turns[i]))
             for i,f in enumerate(frames)]
     for i,(frame,row) in enumerate(zip(frames,rows)):
@@ -275,5 +300,75 @@ def tighten(frames, index, division, turns, plan=None):
                          for j in range(max(0,i-EASE+1),min(len(rows),i+EASE)) if (other := rows[j].get(key))),
                         default=0.)
             share = max(s for s in flight.allowed if s <= max(0.,1-slack/flight.size)+1e-9)
-            for j in range(flight.first+1,flight.last):
-                path[j] = (np.asarray(path[j])+share*flight.move[j-flight.first]).round(7).tolist()
+            shift(path,flight.first,flight.last,share*flight.move)
+    release(frames,index,division,turns,plan,forces,skip,budgets)
+
+
+def shift(path, a, b, move):
+    for j in range(a+1,b):
+        path[j] = (np.asarray(path[j])+move[j-a]).round(7).tolist()
+
+
+def release(frames, index, division, turns, plan, forces, skip, budgets):
+    """Replace the straight runs that carry no load with a falling strand."""
+    guard = ball_radius(division)+RIM
+    limit = -SLACK*GRAVITY[1]*ball_profile(division)["massGrams"]/1000
+    strands = []
+    for i,frame in enumerate(frames):
+        path = frame["strings"][index]
+        xyz = np.array([anchor(frame,key) for key in path],float)
+        row = {}
+        for key,a,b in supports(frame,index,division,xyz,turns[i]):
+            # The groove holds its part of the cord, slack or not.
+            for end,step in ((a,1),(b,-1)):
+                if isinstance(path[end],str) and path[end][0] == "Y":
+                    ball = np.asarray(frame["balls"][int(path[end][1:])])
+                    while a < b-2 and np.linalg.norm(xyz[end+step]-ball) < guard:
+                        end += step
+                        a,b = (end,b) if step > 0 else (a,end)
+            pull = forces[i].pull[key[2]]
+            if b-a > 2:
+                row[key] = a,b,xyz,pull is not None and pull < limit
+        strands.append(row)
+    for key in dict.fromkeys(key for row in strands for key in row):
+        i = 1
+        while i < len(frames):
+            start = i
+            while i < len(frames) and key in strands[i] and strands[i][key][3]:
+                i += 1
+            if i > start and key in strands[start-1]:
+                fall(frames,index,division,plan,strands,key,start-1,i,skip,budgets)
+            i += 1
+
+
+def fall(frames, index, division, plan, strands, key, start, stop, skip, budgets):
+    """One strand from its last loaded exposure until something pulls on it again."""
+    rows = [strands[i][key] for i in range(start,stop)]
+    shapes = [xyz[a:b+1] for a,b,xyz,_ in rows]
+    taut = np.array([arc(shape)[-1] for shape in shapes])
+    after = strands[stop].get(key) if stop < len(frames) else None
+    final = arc(after[2][after[0]:after[1]+1])[-1] if after else taut[0]
+    times = [frames[i]["t"] for i in range(start,stop)]
+    share = np.arange(len(rows))/len(rows)
+    material = np.maximum(taut,(1-share)*taut[0]+share*final)
+    bow = shapes[0][len(shapes[0])//2]-shapes[0][[0,-1]].mean(0)
+    size = np.linalg.norm(bow)
+    for i,shape,(a,b,xyz,_) in zip(range(start+1,stop),
+                                   drape(shapes,times,material,bow/size if size > 1e-6 else [0.,-1.,0.]),rows[1:]):
+        if i in skip:
+            continue
+        s = arc(xyz[a:b+1])
+        loose = xyz.copy()
+        loose[a+1:b] = resample(shape,s/s[-1])[1:-1]
+        obstacles = Obstacles(frames[i],index,division)
+        settle(loose,a,b,obstacles)
+        move = loose[a:b+1]-xyz[a:b+1]
+        picture = Picture(plan,i,frames[i])
+        limits = [np.maximum(row,limit)+1e-6 for row,limit in zip(picture.errors(xyz),picture.slack)]
+        move *= shares(xyz,a,b,move,obstacles,picture,limits)[-1]
+        path = frames[i]["strings"][index]
+        before = path.copy()
+        shift(path,a,b,move)
+        if budgets is not None and path_length(frames[i],path) > budgets[i]:
+            # There is no such material left to let go of.
+            path[:] = before

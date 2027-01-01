@@ -16,13 +16,14 @@ def sagging(count=1):
     """A cord from the tie to a yo-yo in front of the body, with loose material."""
     frame = opening_motion().model_dump()["frames"][0]
     frames = []
-    for _ in range(count):
+    for i in range(count):
         f = {key:value for key,value in frame.items() if key != "strings"}
         start = anchor(f,"R10")
         end = start+[0,-.1,.45]
         f["balls"] = [end.tolist()]
         u = np.linspace(0,1,25)[1:-1,None]
         inner = start+u*(end-start)+[0,-.12,0]*np.sin(np.pi*u)
+        f["t"] = i/30
         f["strings"] = [["R10",*inner.tolist(),"Y0"]]
         frames.append(f)
     return frames
@@ -119,6 +120,25 @@ class Tension(unittest.TestCase):
         self.assertLess(size[-1],.02)
         self.assertTrue((np.diff(size)<=1e-6).all())
         self.assertGreater(np.diff(size).min(),-.08)
+
+    def test_a_strand_without_load_falls_until_something_pulls_again(self):
+        # The yo-yo is thrown up towards the hand, hangs in free fall and drops back.
+        frames = sagging(16)
+        rest = np.linalg.norm(points(frames[0])[-1]-points(frames[0])[0])
+        for i,f in enumerate(frames):
+            t = f["t"]-.25
+            end = anchor(f,"R10")+[0,-.45+max(0,.2-4.905*t*t),.1]
+            f["balls"] = [end.tolist()]
+            start = anchor(f,"R10")
+            u = np.linspace(0,1,25)[1:-1,None]
+            f["strings"] = [["R10",*(start+u*(end-start)).tolist(),"Y0"]]
+        tighten(frames,0,"1A",[()]*len(frames))
+        loose = [i for i,f in enumerate(frames) if bow(f) > .03]
+        self.assertIn(9,loose)
+        self.assertNotIn(0,loose)
+        self.assertNotIn(15,loose)
+        self.assertLess(max(arc(points(f))[-1] for f in frames),rest+.02)
+        self.assertEqual(frames[9]["strings"][0][-1],"Y0")
 
 
 if __name__ == "__main__":

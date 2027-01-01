@@ -4,6 +4,7 @@ import manifest from '../models/manifest.json' with {type:'json'}
 import {axleRadius,throatRatio,mountAngles,mountAt,cordRadius,surfacePath} from './groove.js'
 import {floorDepth} from './contact.js'
 import {position,sampleCord,fingerContacts} from './cord.js'
+import {ballPull,ballWeight,edgePulls,pullColor} from './tension.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
 import {DecalGeometry} from 'three/addons/geometries/DecalGeometry.js'
@@ -106,7 +107,7 @@ function makeCord(group) {
   const rims=[cylinder,cap].map(shape=>shape.clone().scale(rimWidth,shape===cap?rimWidth:1,rimWidth))
   const transform=new T.Object3D(),center=new T.Matrix4()
   let links,joints,outlines,capacity=0
-  return (paths,radius)=>{
+  return (paths,radius,paint)=>{
     const count=paths.reduce((sum,p)=>sum+p.length,0)
     if(!capacity||count>capacity){
       for(const old of group.children.slice()){
@@ -138,10 +139,11 @@ function makeCord(group) {
         if(path[i].distanceToSquared(path[i-1])<1e-16)continue
         between(transform,path[i-1],path[i],radius)
         transform.updateMatrix()
-        links.setColorAt(n,cordsByIndex[index].color)
+        const color=paint?.[index][i-1]??cordsByIndex[index].color
+        links.setColorAt(n,color)
         links.setMatrixAt(n++,transform.matrix)
         if(i+1<path.length){
-          joints.setColorAt(m,cordsByIndex[index].color)
+          joints.setColorAt(m,color)
           joints.setMatrixAt(m++,center.makeScale(radius,radius,radius).setPosition(path[i]))
         }
       }
@@ -476,7 +478,7 @@ export function studio(container,models,{panorama=false}={}){
   const pool={}
   for(const profile in models.profiles)
     pool[profile]=[0,1].map(i=>yoyo(models.profiles[profile],i))
-  const settings={rig:true,trail:true,cord:true,grid:true,cordWidth:'medium'}
+  const settings={rig:true,trail:true,cord:true,tension:true,grid:true,cordWidth:'medium'}
   const controls=new OrbitControls(camera,renderer.domElement)
   controls.enabled=!panorama
   controls.minDistance=.15;controls.maxDistance=6
@@ -579,6 +581,7 @@ export function studio(container,models,{panorama=false}={}){
   }
   function show(t){
     const [f,idx,x]=sample(t)
+    const nearest=clip.frames[x<.5?idx:Math.min(idx+1,clip.frames.length-1)]
     const phase=clip.frames[idx+(t>clip.frames[idx].t && idx+1<clip.frames.length?1:0)].phase
     const label=container.querySelector('#cordState')
     if(label){
@@ -591,7 +594,10 @@ export function studio(container,models,{panorama=false}={}){
         let length=0
         for(let i=1;i<points.length;i++)length+=points[i].distanceTo(points[i-1])
         const name=division.count>1 ? localize(cordsByIndex[j].name)+' ' : ''
-        return name+localize(tag)+' '+Math.round(length*1000)/10+' cm'
+        const pull=nearest.tension&&ballPull(nearest,j)
+        return name+localize(tag)+' '+Math.round(length*1000)/10+' cm'+(nearest.tension
+          ? ' · '+localize('拉力')+' '+(pull==null ? '–' : pull.toFixed(1)+' N ('+(pull/ballWeight(clip.division)).toFixed(1)+'×)')
+          : '')
       }).join(' / ')||''
       if(label.textContent!==state)label.textContent=state
     }
@@ -619,8 +625,12 @@ export function studio(container,models,{panorama=false}={}){
       if(division.surfacePlayback){
         const pose=Object.fromEntries(['body','L','R','balls','axes'].map(key=>
           [key,f[key].map(v=>v.toArray())]))
-        drawCord(f.strings.map((route,j)=>surfacePath(route.map(p=>p.toArray()),j,{...pose,shape:f.shape,...f.contacts[j]},
-          models.profiles[division.profile],mountAt(turns,j,idx,x)).map(vec)),radius)
+        const paths=f.strings.map((route,j)=>surfacePath(route.map(p=>p.toArray()),j,{...pose,shape:f.shape,...f.contacts[j]},
+          models.profiles[division.profile],mountAt(turns,j,idx,x)))
+        const weight=ballWeight(clip.division)
+        const paint=settings.tension&&nearest.tension&&paths.map((path,j)=>edgePulls(nearest,j,path)
+          .map(pull=>pull==null ? null : new T.Color().setRGB(...pullColor(pull/weight),T.SRGBColorSpace)))
+        drawCord(paths.map(path=>path.map(vec)),radius,paint)
       }else drawCord(f.strings,radius)
     }
     trails.visible=settings.trail

@@ -21,6 +21,8 @@ const english = {
   '原片对照':'Compare with source', '原片':'Video', '播放速度':'Speed', '循环播放':'Loop', '全屏':'Full screen',
   '动作拆解':'Steps', '按原片方向':'Source orientation', '循环当前步骤':'Loop step', '取消步骤循环':'Stop looping step',
   '显示设置':'Display', '关闭后仍显示双手':'Hands remain visible', '人物模型':'Body', '悠悠球绳':'String',
+  '绳子拉力':'String tension', '拉力':'pull',
+  '蓝色为松，紫色为约一半球重，红色为球重的数倍。原色表示无法判断':'Blue is slack, purple is about half the weight of the yo-yo, red is several times its weight. The normal colour means it cannot be read.',
   '运动轨迹':'Trail', '空间网格':'Grid', '绳线粗细':'String thickness', '实际':'Real', '加粗':'Thick', '特粗':'Extra thick',
   '只改变画面粗细，不影响绳长和接触计算':'Changes the drawing only, not string length or contacts', '关闭':'Close', '单目估算':'Single-camera estimate', 'Agent 导入':'Agent replay',
   '单手线上':'Single string', '双手回旋':'Two-handed looping', '双手线上':'Two-handed string',

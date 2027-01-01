@@ -101,6 +101,10 @@
 
 `ropes[].pathRangeMm` 记录重建弧长范围，`unresolvedMm` 给出未解释余量的中位数、最大值和对应帧。`sourceFrames[].unresolved`、`player[].length`、`player[].exposed`、`player[].unresolved` 用米。按画面时 `subframes.maxLengthErrorMm` 只统计超过放出上限的量，严格守恒时统计双向误差。球和配重最大步长旁的 `stepConfidence` 是两端置信度，低分跳变先核对输入轨迹。
 
+### 拉力与接触
+
+`tensionReview[]` 按绳给出球端拉力的中位数和峰值，单位牛顿。`unexplained` 列出连续三帧以上绳子方向无法产生球的运动的源帧区间，含两端。逐段回看原片：球握在手里或贴在身上时属正常，不必修改。球在空中受绳牵引时，先核对接触顺序、漏标的支点和球心，再核对深度。用 `inspect --fields strings,tension` 查看对应帧，值为 null 的绳段需要核对。
+
 ### 身体绕行
 
 单绳标定提示“指面绕行后绳与身体间隙不足”时，按报错帧检查整段绳，尤其是端点都在体外的长边。求解器已在绳长约束下尝试调整可动绳点。优先复核两端的固定支点、导向点深度与绕行侧，不能只凭穿透量增加整绳长。

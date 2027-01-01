@@ -504,6 +504,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
     """Fit the tracking mesh, then resolve all ten fingers before export."""
     from copycat.physics.surface import solve_surfaces
     from copycat.physics.length import path_length, validate_options
+    from copycat.physics.forces import read_forces
     from copycat.physics.tension import tighten
     validate_options(division,length_mode,cord_lengths)
     if not DIVISIONS[division]["lengthSolver"]:
@@ -537,7 +538,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
                        calibration=calibration.ropes[index] if calibration else None,adaptive=adaptive)
         if adaptive:
             tighten(frames,index,division,[row[index] for row in turns],
-                    calibration.ropes[index] if calibration else None)
+                    calibration.ropes[index] if calibration else None,None if inferred else total-wound)
     for i,frame in enumerate(frames):
         limits = [None if inferred else total-frame["wound"][k] for k,total in enumerate(totals)]
         solve_strands(frame,limits,adaptive,division=division,
@@ -550,6 +551,10 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
                 total = max(used)
             for f,rest in zip(frames,total-used):
                 f["unresolved"][index] = round(max(0.,float(rest)),7)
+    if not DIVISIONS[division]["freeEnd"]:
+        pulls = [read_forces(frames,index,division) for index in range(len(totals))]
+        for f,cords in zip(frames,zip(*pulls)):
+            f["tension"] = [[None if v is None else round(v,2) for v in force.pull] for force in cords]
 
 
 def _fit_material(frames,division,calibration,adaptive,cord_lengths):

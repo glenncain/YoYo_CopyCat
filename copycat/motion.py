@@ -93,6 +93,12 @@ def reference(node):
     return node if isinstance(node, str) else None
 
 
+def material_pins(path):
+    """Indices of the supports in material order, with the free tip of a 4A cord."""
+    pins = [j for j,node in enumerate(path) if reference(node)]
+    return pins if pins[-1] == len(path)-1 else [*pins,len(path)-1]
+
+
 def contact_id(node):
     """Sliding past a knuckle keeps the digit and radial layer unchanged."""
     key = reference(node)
@@ -207,6 +213,8 @@ class FrameData(Record):
     wound: list[Annotated[float, Field(ge=0,le=5)]] | None = Field(None, description="轴上卷绕米数。如使用，首帧必填，省略沿用上一帧")
     unresolved: list[Annotated[float, Field(ge=0, le=5)]] | None = Field(
         None, description="按画面求解时，每根绳放出预算中未被三维折线解释的米数。逐帧给出，不继承")
+    tension: list[list[Annotated[float, Field(ge=0, le=1000)] | None]] | None = Field(
+        None, description="逐绳、逐股的拉力，单位牛顿，按相邻支点分股。由球和配重的运动反推，无法判断时为 null，不继承")
 
 
 class Frame(FrameData):
@@ -277,6 +285,9 @@ class Motion(MotionHeader):
                 raise ValueError("卷绕长度数量不符")
             if f.phase is not None and len(f.phase)!=count:
                 raise ValueError("每根绳应有独立的收放状态")
+            if f.tension is not None and [len(row) for row in f.tension] != [
+                    len(material_pins(path))-1 for path in f.strings]:
+                raise ValueError(f"第 {j} 帧拉力须逐绳、逐股给出")
             if f.L[0] != f.body[9] or f.R[0] != f.body[10]:
                 raise ValueError("手腕必须与身体相连")
             for i, path in enumerate(f.strings):
@@ -378,7 +389,7 @@ class MotionFile(MotionHeader):
                                 body=f.body, L=[f.body[9], *f.L], R=[f.body[10], *f.R],
                                 weight=f.weight, weightConfidence=f.weightConfidence, balls=f.balls, strings=f.strings,
                                 axes=axes, confidence=f.confidence, phase=phase, wound=wound,
-                                unresolved=f.unresolved))
+                                unresolved=f.unresolved, tension=f.tension))
         return Motion(**self.model_dump(exclude={"frames"}), frames=frames)
 
     @model_validator(mode="after")

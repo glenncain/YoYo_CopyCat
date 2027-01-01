@@ -7,7 +7,7 @@ import numpy as np
 from copycat.physics.armcord import (LIMBS, LOWER_BODY, TORSO, body_gaps, forearm_lower_gaps,
                                      hand_lower_gaps, hand_pair_gap, neck_frame)
 from copycat.physics.collision import ball_radius
-from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, RIG, ball_profile, contact_id, cross_mount_runs
+from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, RIG, ball_profile, contact_id, cross_mount_runs, material_pins, reference
 from copycat.checks.ballcheck import audit_ball, inspect_surface
 from copycat.physics.cord import anchor, arc
 from copycat.physics.length import path_length
@@ -43,6 +43,33 @@ def sweep(offset, clearance):
     j = int(gap.argmin())
     return dict(minClearanceMm=round(float(gap[j])*1000,3), between=[j,j+1],
                 fraction=round(float(u[j]),6), reviewIntervals=np.flatnonzero(gap<0).tolist())
+
+
+# A strand that stays unread this long is more than a blurred exposure.
+UNREAD_RUN = 3
+
+
+def tension_review(frames, index):
+    """Strands at the yo-yo whose direction cannot produce its motion."""
+    pulls = []
+    for f in frames:
+        path = f["strings"][index]
+        names = [reference(path[j]) for j in material_pins(path)]
+        pulls.append([pull for pull,ends in zip(f["tension"][index],zip(names,names[1:])) if f"Y{index}" in ends])
+    known = np.array([max((v for v in row if v is not None),default=np.nan) for row in pulls])
+    unread = [i for i,v in enumerate(known) if np.isnan(v)]
+    runs = []
+    for i in unread:
+        if runs and i == runs[-1][1]+1:
+            runs[-1][1] = i
+        else:
+            runs.append([i,i])
+    read = known[~np.isnan(known)]
+    return dict(cord=index, readFrames=len(read),
+                medianN=round(float(np.median(read)),2) if len(read) else None,
+                peakN=round(float(read.max()),2) if len(read) else None,
+                peakFrame=int(np.nanargmax(known)) if len(read) else None,
+                unexplained=[run for run in runs if run[1]-run[0]+1 >= UNREAD_RUN])
 
 
 def weight_track(frames, ball_radius_m):
@@ -365,6 +392,8 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
                   minCordNeckClearanceMm=min(r["cordNeckClearanceMm"] for r in rows),
                   minCordHeadClearanceMm=min(r["cordHeadClearanceMm"] for r in rows),
                   minBallHeadClearanceMm=min(r["ballHeadClearanceMm"] for r in rows), sourceFrames=rows)
+    if frames[0].get("tension") is not None:
+        report["tensionReview"] = [tension_review(frames, i) for i in range(len(frames[0]["strings"]))]
     if spec["counterweight"]:
         report["weightTrack"] = weight_track(frames, radius)
     if spec.get("pairedCords"):
