@@ -4,7 +4,7 @@ import re
 import shlex
 import unittest
 
-from copycat.analysis.calibration_spec import ElbowWrap, TIED_ONLY, NeckWrap, RouteKey, SleeveWrap
+from copycat.analysis.calibration_spec import ElbowWrap, TIED_ONLY, NeckWrap, PlayPlane, RouteKey, SleeveWrap
 from copycat.analysis.draft import Reading
 from copycat.analysis.project import Assignment, LineRule, resolve
 from copycat.analysis.timeline import Timeline, compile_timeline
@@ -125,7 +125,8 @@ class SkillExamples(unittest.TestCase):
             self.assertIn(mark.line, reading.lines)
 
     def test_layered_routes_and_release(self):
-        tied, body, sleeve, free_end, freehand = examples("CALIBRATION")
+        tied, plane, body, sleeve, free_end, freehand = examples("CALIBRATION")
+        self.assertEqual(PlayPlane.model_validate(plane["plane"]).off,[(382,389)])
         self.assertEqual(SleeveWrap.model_validate(sleeve["bodyWraps"]["wrap"]).type,"upperArm")
         wraps = body["bodyWraps"]
         self.assertEqual(NeckWrap.model_validate(wraps["nape"]).entry,"R")

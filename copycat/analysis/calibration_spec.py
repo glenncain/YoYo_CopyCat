@@ -4,6 +4,7 @@ from copy import copy
 from math import isclose
 from typing import Annotated, Literal
 
+import numpy as np
 from pydantic import Field, StrictFloat, StrictInt, model_validator
 
 from copycat.physics.armcord import WRAP_SEGMENTS, WRIST_SEGMENTS
@@ -13,6 +14,8 @@ from copycat.motion import (DIVISIONS, FingerJoint, LengthMode, MotionName, Phas
                             StepTitle, SupportLayer, SupportSide, contact_id, cross_mount_runs,
                             one_contact_change, support_parameters, support_stacks)
 
+PLANE_RAMP = 6      # exposures over which the play leaves or joins its plane
+WEIGHT_GAP = .08    # a hand's width in front of the plane, metres
 CALIBRATED = tuple(k for k,v in DIVISIONS.items() if v["calibrationMode"])
 Index = Annotated[StrictInt, Field(ge=0)]
 Number = StrictFloat
@@ -125,6 +128,12 @@ class DepthKey(Record):
     leftZ: Number
     ballZ: list[Number] = Field(min_length=1, description="按 Y0、Y1 顺序的球心深度（米）")
     weightZ: Number | None = None
+
+
+class PlayPlane(Record):
+    depth: Number = Field(description="正面平面到肩中心的距离（米，朝镜头为正）")
+    off: list[tuple[Index, Index]] = Field([], description="离开平面的闭区间，如水平动作。绕身体的绳路和球在手臂后方的区间自动排除")
+    evidence: Evidence
 
 
 class DepthOrder(Record):
@@ -266,6 +275,7 @@ class Kinematics(ArmPose):
     legLifts: dict[Side, LegLift] = {}
     fingerPoses: list[FingerPose] = []
     depth: list[DepthKey] = Field(min_length=1)
+    plane: PlayPlane | None = None
 
 
 class MaterialSettings(Record):
@@ -586,12 +596,44 @@ class CalibrationPlan(Mapping):
             rope = RopePlan(track, n, roots, k, free_end=division["freeEnd"])
             self.ropes.append(rope)
             self.bind_track(rope, division, shared, n)
+        if model.plane:
+            self.lay_flat(model.plane, n, weight)
         self.bind_lines()
         self.bind_relations(model, n)
         paths = [[[key for key in route if key in PINS] for route in routes]
                  for routes in zip(*(rope.routes for rope in self.ropes),strict=True)]
         for i, k, direction in finger_directions(paths, data["fingerPoses"]):
             self.priors["L" if k<5 else "R"].append((i, k%5, direction))
+
+    def lay_flat(self, plane, n, weight):
+        """Bring hands, yo-yo and axle to one frontal plane. Body wraps keep their own depth."""
+        if len(self.tracks) != 1:
+            raise ValueError("plane 仅用于单球组别")
+        track = self.tracks[0]
+        around = {*track.get("bodyWraps",{}),"arm"}
+        off = np.array([not around.isdisjoint(k for k in route if isinstance(k,str))
+                        for route in self.ropes[0].routes])
+        for a,b in plane.off:
+            if not a <= b < n:
+                raise ValueError("plane.off 区间起止颠倒或超出片长")
+            off[a:b+1] = True
+        for a,b,_ in track.get("behind",[]):
+            off[a:b+1] = True
+        frames = np.arange(n)
+        share = np.abs(frames[:,None]-np.flatnonzero(off)).min(1,initial=PLANE_RAMP)/PLANE_RAMP
+        share = (share*share*(3-2*share))[:,None]
+        keys = np.array(self.data["depth"],float)
+        rows = np.stack([np.interp(frames,keys[:,0],column) for column in keys.T],1)
+        flat = np.full((n,3),float(plane.depth))
+        if weight:
+            # The counterweight swings in a parallel plane, up to a hand's width in front.
+            flat = np.c_[flat,np.clip(rows[:,5],plane.depth,plane.depth+WEIGHT_GAP)]
+        rows[:,2:] += share*(flat-rows[:,2:])
+        self.data["depth"] = [[i,*row[1:]] for i,row in enumerate(rows.round(5).tolist())]
+        axes = np.array([axis for axis, in self.axes])
+        axes += share*(np.where(axes[:,2:]<0,-1.,1.)*[0,0,1]-axes)
+        axes /= np.linalg.norm(axes,axis=1,keepdims=True)
+        self.axes = [[axis] for axis in axes.round(8).tolist()]
 
     def section(self, lo, hi):
         """Solver view of an inclusive frame range. The shared rig is already solved."""

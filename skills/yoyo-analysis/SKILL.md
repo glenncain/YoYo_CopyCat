@@ -67,6 +67,7 @@ node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json -
 
 - **分层工程**先完成 `observations.json`，再写 `hypotheses.json` 和 `constraints.json`。仅采纳已核对的 `candidates.json` 轨迹。每根绳的时间线或路线键写入对应的 tracks[k]，争议片段按 `cases` 试算。已有标准文件名的目录可直接使用。输入分散时按[双假设示例](references/CANDIDATES.md#同一份观测两种解释)组装。
 - **双绳关系**见[双球分析](references/DUAL.md)。每个 case 按证据标出穿套和跨轴，并为每条标线指定 cord。核对 interlockGaps 和 crossMountRuns。
+- **正面动作**在 hypotheses 填写 `plane`，让双手、球、绳子和球轴处在胸前同一平面。绕身体的部分自动除外，见[正面动作平面](references/CALIBRATION.md#正面动作平面)。发布前从顶部和侧面各看一遍。
 - **共用判断**沿绳头逐股追到末端。固定系绳只认开头的中指，回到同指的股另记支撑。先看首次折角、两侧出线和持续牵动，再定搭脱和绕行侧。只有投影交叉时保持自由股。先辨直股和松圈，再分配绳长。已知实测长度可在求解时加 `--cord-length 0.95`，双绳也可按 R、L 给两个值。余量大时先查误追、漏边、尺度与深度，不虚构卷绕。
 
 ```text
