@@ -27,7 +27,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace`、`lines`、`rope` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace`、`lines`、`rope`、`refine` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface`、`tension`、`forces`、`drape` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
@@ -77,6 +77,16 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 3. `follow` 每帧保留 5 个解释，支点变化可比原动作早或晚 2 帧。`settle` 正反各走一遍并逐段取较好的一边，`measure` 用沿线的证据重读拉紧的绳段，`bridge` 从遮挡前后的形状补上 8 帧以内看不见的部分。
 4. `follow_video` 分段并行，先用原动作学颜色，再用第一遍找到的绳圈重学。`worn` 压低衣服图案和褶皱的得分：它们在相隔很远的帧里仍落在身体的同一处。`courses` 把支点与原动作一致的各股写成描线，并用 `between` 指定所在的支点间，`wrapped` 列出的绕过身体的绳股须经过原动作的绕臂处，`doubled` 和 `skin` 去掉沿前臂折返的绳股。`whole` 让描线取代手工导向点。
 5. 求解时 [calibration.py](../copycat/analysis/calibration.py) 的 `seen_curves` 沿整股描线均匀布点，绳圈不会只剩几个折点。
+
+### 按画面修正绳路
+
+[refine.py](../copycat/analysis/refine.py) 修正两类常见的标定错误：搭脱早或晚几帧，以及把拇指、中指或小指撑住的绳都标在食指上。证据是 `rope.string_lines` 给出的细线，已按本片绳色和衣物印花打分。
+
+- `retime` 为每帧计算前后各段绳路的得分，包括直绳股被细线覆盖的比例和它解释的细线长度，再以动态规划求保持先后的最佳切换时刻。
+- `choose_fingers` 为每次过手选入线指和出线指。每次只更新一次过手在全部帧上的选择，以动态规划限制换指次数，其他过手保持不变，反复数遍直到不再变化。直接取每帧最佳组合会频繁跳动，效果更差。
+- `connect` 把同时发生的变化分到相邻帧，每帧一次搭脱，从先搭后脱和先脱后搭中选用绳较少的顺序。`rename` 让持续的接触沿用同一 id。
+- 每次修正后用 `pose_cords` 检查绳长，放不下的帧恢复原绳路再算。绕指后的长度要到求解时才知道，`SPARE` 为此留出余量。
+- `choose_project` 比较的是求解后的整根绳，因此能发现换指后反而变差的帧。
 
 ## Agent 标注与验证
 

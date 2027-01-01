@@ -757,26 +757,34 @@ def _follow_all(way, frames, balls, found, windows, total, scale, fps):
     return [guess for (first,last,lo,_),part in zip(jobs,parts) for guess in part[first-lo:last-lo]]
 
 
-def follow_video(file, frames, spec, lo, hi):
-    """The string of a clip with a solved replay, for exposures lo to hi."""
+def _solved(frame, ball, scale):
+    return [project_points(np.array([anchor(frame,key) for key in frame["strings"][0]]),frame["balls"][0],ball,scale)]
+
+
+def string_lines(file, frames, spec, lo, hi):
+    """All lines found in exposures lo to hi, and the same lines judged by how much each looks like string."""
     scale,rope = spec["pixelsPerMeter"],spec.ropes[0]
-    total = rope["cordLength"]*scale
     frames,balls = frames[lo:hi+1],[np.asarray(p[:2],float) for p in rope["ball"][lo:hi+1]]
-    held = [supports(frame,ball,scale) for frame,ball in zip(frames,balls)]
     with open_video(file) as (plan,images):
         empty = scenery(list(islice(images,0,None,max(1,plan.count//LOOKS))))
-    windows = [_window(at,ball,total,empty.shape) for at,ball in zip(held,balls)]
+    windows = [_window(supports(frame,ball,scale),ball,rope["cordLength"]*scale,empty.shape) for frame,ball in zip(frames,balls)]
     with open_video(file) as (plan,images), ThreadPoolExecutor(4) as pool:
         images,found = zip(windows,islice(images,lo,hi+1)),[]
         while batch := list(islice(images,8)):
             found += pool.map(lambda item:find(item[1],empty,*item[0]),batch)
-    def solved(frame, ball):
-        xy = project_points(np.array([anchor(frame,key) for key in frame["strings"][0]]),frame["balls"][0],ball,scale)
-        return [xy]
-    known = [solved(frame,ball) for frame,ball in zip(frames,balls)]
+    known = [_solved(frame,ball,scale) for frame,ball in zip(frames,balls)]
+    return found,worn(_teach(found,known,balls,scale),frames,balls,scale),windows
+
+
+def follow_video(file, frames, spec, lo, hi):
+    """The string of a clip with a solved replay, for exposures lo to hi."""
+    scale,rope = spec["pixelsPerMeter"],spec.ropes[0]
+    found,lines,windows = string_lines(file,frames,spec,lo,hi)
+    frames,balls = frames[lo:hi+1],[np.asarray(p[:2],float) for p in rope["ball"][lo:hi+1]]
     # The first story shows loops the replay lacks, which are string as well.
     for way in (follow,settle):
-        lines = worn(_teach(found,known,balls,scale),frames,balls,scale)
-        story = _follow_all(way,frames,balls,lines,windows,total,scale,plan.fps)
-        known = [[s.points for s in guess.strands] for guess in story]
+        story = _follow_all(way,frames,balls,lines,windows,rope["cordLength"]*scale,scale,spec["fps"])
+        if way is follow:
+            known = [[s.points for s in guess.strands] for guess in story]
+            lines = worn(_teach(found,known,balls,scale),frames,balls,scale)
     return dict(zip(range(lo,hi+1),story))

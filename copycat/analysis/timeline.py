@@ -171,7 +171,7 @@ def compile_timeline(plan):
     return rows
 
 
-def _layouts(routes, start, end):
+def layouts(routes, start, end):
     """Scope inferred ids to the original segment, independent of the query window."""
     previous = None
     for row, stop in zip(routes, routes[1:]+[dict(startFrame=end+1)]):
@@ -201,7 +201,7 @@ def timelines(routes, start, end):
     """Project routes to editable segments. Never guess which repeated contact vanished."""
     result = []
     previous = None
-    for row, last, pos, ids, refs, signature in _layouts(routes,start,end):
+    for row, last, pos, ids, refs, signature in layouts(routes,start,end):
         first = row["startFrame"]
         if previous != (ids, signature):
             segment = dict(start=first, visits=[dict(id=k, ref=v) for k,v in zip(ids,refs)],
@@ -235,7 +235,7 @@ def edit_routes(routes, op, count):
         middle = compile_timeline(op)
     else:
         middle = []
-        for row, _, pos, ids, refs, signature in _layouts(routes,op.start,op.end):
+        for row, _, pos, ids, refs, signature in layouts(routes,op.start,op.end):
             row = deepcopy(row)
             frame, nodes = row["startFrame"], row["nodes"]
             if not middle:

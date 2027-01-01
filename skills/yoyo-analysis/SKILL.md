@@ -94,6 +94,17 @@ node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/proje
 
 命令输出描出的线数和帧数。`--frames 70:83` 只描一段。手绘线、visible 帧和 not_visible 帧保持不变，加 `--redraw` 时与自动描线重合的粗略手绘线改用自动描线。[自动描线](references/LINE_EVIDENCE.md#自动描线)说明适用条件和抽查方法。
 
+5A 片子求解后，再按原片修正搭线和脱线的时刻，重新求解，并与原来的一版逐帧比较：
+
+```text
+node yoyo.mjs refine practice.mp4 -d 5A --calibration scratch/run-example/project-traced --base scratch/run-example/motion-traced.json -o scratch/run-example/project-refined
+node yoyo.mjs analyze practice.mp4 -d 5A --calibration scratch/run-example/project-refined -o scratch/run-example/motion-refined.json
+node yoyo.mjs choose practice.mp4 -d 5A --calibration scratch/run-example/project-traced scratch/run-example/project-refined --base scratch/run-example/motion-traced.json scratch/run-example/motion-refined.json -o scratch/run-example/project-chosen
+node yoyo.mjs analyze practice.mp4 -d 5A --calibration scratch/run-example/project-chosen -o scratch/run-example/motion-chosen.json
+```
+
+绳常由拇指、中指或小指撑开时，给 `refine` 加 `--fingers`。[修正搭脱和手指](references/LINE_EVIDENCE.md#修正搭脱和手指)说明顺序和限制。
+
 选分支时，检查、编辑、校验、求解及原片复核使用同一 `--hypothesis 名称`，每版分别命名动作和报告。直股疑似被拉弯时，保持原片、标定和总长相同，分别用 `--length-mode adaptive` 与 `--length-mode fixed` 比较同股线位与松圈。
 
 **自动初稿**可跳过建工程和标定校验。省去 `--calibration` 及路径会按原片摘要和组别自动匹配标定，改用 `--raw` 则跳过匹配，也不传假设。无标定时轴向固定，双杯候选不会自动写入动作。普通系绳初稿主要估计直连、对侧食指和再搭轴，连续回旋初稿维持直连，两者仅在首尾尝试识别收放。自由端估计持尾和搭轴，配重估计两端之间的接触，两者保持常态。原片显示转向或复杂接触时先补标并重算。

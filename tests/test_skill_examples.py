@@ -57,6 +57,7 @@ class SkillExamples(unittest.TestCase):
                 with self.subTest(page=page.name, command=args[0]):
                     cli.parse_args(args)
                     if args[0] in {"scratch", "models", "observe", "validate-calibration", "analyze", "trace",
+                                   "refine", "choose",
                                    "validate", "summarize", "inspect", "review", "diagnose", "publish"}:
                         self.assertEqual(page.name, "SKILL.md")
 

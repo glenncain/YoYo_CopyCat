@@ -135,6 +135,18 @@ def parser():
     tracing.add_argument("--redraw", action="store_true",
                          help="与自动描线重合的手绘线改用自动描线，已被规则引用的除外")
     tracing.add_argument("-o", "--output", type=Path, required=True)
+    fixing = sub.add_parser("refine", description="5A 沿已有回放，按原片修正搭脱时刻，写成新的标定目录")
+    fixing.add_argument("--calibration", type=Path, required=True)
+    fixing.add_argument("--base", type=Path, required=True, help="同一标定先前的全片回放")
+    fixing.add_argument("--fingers", action="store_true", help="同时查找画面中真正持绳的手指")
+    choosing = sub.add_parser("choose", description="5A 逐帧比较同一片子的几版标定，取画面最支持的一版")
+    choosing.add_argument("--calibration", type=Path, nargs="+", required=True, help="各版标定，第一版为主")
+    choosing.add_argument("--base", type=Path, nargs="+", required=True, help="各版标定求解出的全片回放，顺序相同")
+    for each in (fixing,choosing):
+        each.add_argument("video", type=Path)
+        each.add_argument("-d", "--division", choices=DIVISIONS, required=True)
+        each.add_argument("--hypothesis")
+        each.add_argument("-o", "--output", type=Path, required=True)
     marks = a.add_mutually_exclusive_group()
     marks.add_argument("--calibration", type=Path, help="指定人工复核的标定目录")
     marks.add_argument("--raw", action="store_true", help="忽略本地标定，运行自动估算")
@@ -239,6 +251,22 @@ def run(args):
         base = MotionFile.model_validate_json(args.base.read_bytes()).expanded
         files, summary = trace_project(args.video, args.calibration, args.division, base,
                                        hypothesis=args.hypothesis, frames=args.frames, redraw=args.redraw)
+        write_project(args.output, files)
+        return emit(summary)
+    if command in ("refine","choose"):
+        from copycat.analysis.refine import choose_project, refine_project
+        if args.output.exists():
+            raise ValueError("输出目录已存在，请换用新路径")
+        def load(file):
+            return MotionFile.model_validate_json(file.read_bytes()).expanded
+        if command == "refine":
+            files, summary = refine_project(args.video, args.calibration, args.division, load(args.base),
+                                            hypothesis=args.hypothesis, fingers=args.fingers)
+        else:
+            if len(args.calibration) != len(args.base) or len(args.base) < 2:
+                raise ValueError("至少给出两版标定，每版各配一份回放，顺序相同")
+            files, summary = choose_project(args.video, args.calibration, args.division, list(map(load,args.base)),
+                                            hypothesis=args.hypothesis)
         write_project(args.output, files)
         return emit(summary)
     if command == "compile-calibration":
