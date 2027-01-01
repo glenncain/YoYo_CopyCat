@@ -5,16 +5,28 @@ const cordRadius=manifest.cordDiameterMm/2000
 const guardPad=cordRadius+.0015
 const headCenter=body=>lerp(body[3],body[4],.5)
 const shoulderCenter=body=>lerp(body[5],body[6],.5)
-function headAndNeck(body){
-  const head=headCenter(body),base=shoulderCenter(body)
-  const ears=distance(body[3],body[4]),size=ears>1e-8?ears/manifest.rig.ears:1
-  return [[head,head,size*manifest.rig.headRadius+guardPad],[base,head,size*manifest.rig.neckRadius+guardPad]]
+const mannequin={width:1,height:1,hips:1,thigh:1,shin:1,head:1}
+// One set of shell sizes per clip, relative to the mannequin. Clips made
+// before bodies were fitted keep the mannequin shells, whatever their
+// shoulder width, so that they play back exactly as they were solved.
+export function bodyShape(body){
+  const {rig}=manifest,span=(a,b)=>distance(body[a],body[b])
+  const shape={width:span(5,6)/rig.shoulders,
+    height:distance(shoulderCenter(body),lerp(body[11],body[12],.5))/rig.torso,
+    hips:span(11,12)/rig.hips,thigh:span(11,13)/rig.thigh,shin:span(13,15)/rig.shin,
+    head:span(3,4)/rig.ears||1}
+  const {width:_,...rest}=shape
+  return Object.values(rest).every(v=>Math.abs(v-1)<.002)?mannequin:shape
 }
-// Trunk shells follow the shoulder width and torso length of the performer.
-const girth=body=>distance(body[5],body[6])/manifest.rig.shoulders
-function chestSize(body){
-  const width=girth(body)
-  return [width,distance(shoulderCenter(body),lerp(body[11],body[12],.5))/manifest.rig.torso,width]
+export function floorDepth(frames){
+  if(frames[0].shape===mannequin)return 1.405
+  const feet=frames.map(({body})=>Math.min(body[15][1],body[16][1])).sort((a,b)=>a-b)
+  return manifest.rig.shoeRadii[1]-feet[feet.length>>1]
+}
+function headAndNeck(body,shape=mannequin){
+  const head=headCenter(body),base=shoulderCenter(body)
+  const size=shape.head
+  return [[head,head,size*manifest.rig.headRadius+guardPad],[base,head,size*manifest.rig.neckRadius+guardPad]]
 }
 function chestAxes(body){
   const axis=sub(shoulderCenter(body),lerp(body[11],body[12],.5))
@@ -33,13 +45,13 @@ function ovalGuard(p,axes,radii,pad){
 
 // Match the piecewise leg profile and local ellipsoid frames used by
 // physics/armcord.py. The pelvis can turn independently of the chest.
-function lowerObstacles(body){
+function lowerObstacles(body,shape=mannequin){
   const pad=guardPad
   const guards=[]
   for(let j=11;j<=14;j++){
     const a=body[j],b=body[j+2]
     if(!a||!b||distance(a,b)<1e-8)continue
-    const size=distance(a,b)/(j<13?rig.thigh:rig.shin)
+    const size=j<13?shape.thigh:shape.shin
     const [r,s]=(j<13?rig.thighRadii:rig.shinRadii).map(v=>v*size)
     const bend=lerp(a,b,rig.legTaperStart)
     guards.push({a,b:bend,radius:r+pad,centers:[],wide:true},
@@ -54,7 +66,7 @@ function lowerObstacles(body){
     const k=1+x<1e-14?0:1/(1+x)
     const pelvis=k ? [[x,y,z],[-y,1-y*y*k,-y*z*k],[-z,-y*z*k,1-z*z*k]] : [[-1,0,0],[0,1,0],[0,0,-1]]
     oval(lerp(body[11],body[12],.5),pelvis,
-      rig.pelvisRadii.map(r=>r*distance(body[11],body[12])/rig.hips))
+      rig.pelvisRadii.map(r=>r*shape.hips))
     // The renderer yaws each shoe about the pelvis's local Y axis, then
     // offsets the centre of its ellipsoid forward from the ankle.
     for(let i=0;i<2;i++){
@@ -68,7 +80,7 @@ function lowerObstacles(body){
   }
   const axes=chestAxes(body)
   if(axes){
-    const size=chestSize(body)
+    const size=[shape.width,shape.height,shape.width]
     oval(shoulderCenter(body).map((v,i)=>v+size[1]*rig.waistOffsetY*axes[1][i]),axes,rig.waistRadii.map((r,i)=>r*size[i]))
   }
   return guards
@@ -565,13 +577,13 @@ const chestPlanes=(()=>{
   })
 })()
 
-function torsoMargins(body,curve,obstacles){
-  const center=shoulderCenter(body),size=girth(body)
+function torsoMargins(body,curve,obstacles,shape=mannequin){
+  const center=shoulderCenter(body),size=shape.width
   for(const p of [body[5],body[6]])obstacles.push([p,p,size*rig.shoulderRadius+guardPad])
   if(!body[11]||!body[12])return
   const axes=chestAxes(body)
   if(!axes)return
-  const [side,up,front]=axes,trunk=chestSize(body)
+  const [side,up,front]=axes,trunk=[shape.width,shape.height,shape.width]
   const planes=chestPlanes.map(([n,h])=>{
     const scaled=n.map((v,i)=>v/trunk[i]),norm=Math.hypot(...scaled)
     return [scaled.map(v=>v/norm),h/norm+guardPad]
@@ -624,8 +636,8 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
       if((a[0]-p[0])*(b[0]-p[0])+(a[1]-p[1])*(b[1]-p[1])>0)folds.add(p)
     }
   }
-  const obstacles=[...headAndNeck(pose.body),...fingerCapsules(pose,.00045)]
-  const guards=lowerObstacles(pose.body)
+  const obstacles=[...headAndNeck(pose.body,pose.shape),...fingerCapsules(pose,.00045)]
+  const guards=lowerObstacles(pose.body,pose.shape)
   // Bearing compensation can pull any cleared strand back into the palm,
   // including an ordinary lead with no complete wrist circle.
   for(const hand of [pose.L,pose.R]){
@@ -642,7 +654,7 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
     if(ball!==center)obstacles.push([ball,ball,boundRadius])
   }
   for(let j=5;j<9;j++)obstacles.push([pose.body[j],pose.body[j+2],j<=6?.068:.061])
-  const marginAt=torsoMargins(pose.body,curve,obstacles)
+  const marginAt=torsoMargins(pose.body,curve,obstacles,pose.shape)
   const seen=new Map()
   for(let i=0;i<curve.length;i++){
     const key=curve[i].join(',')
@@ -927,7 +939,7 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat,ha
   const wrapped=hands&&wrap?.size?new Set([...wrap.values()].map(c=>bone(c.j))):undefined
   if(from.body&&to.body){
     const body=from.body.map((p,i)=>lerp(p,to.body[i],x))
-    const guards=headAndNeck(body).map(([a,b,radius])=>({a,b,radius,centers:[]}))
+    const guards=headAndNeck(body,from.shape).map(([a,b,radius])=>({a,b,radius,centers:[]}))
     if(hands){
       for(const [k,side] of [[0,'L'],[1,'R']]){
         const hand=from[side].map((p,i)=>lerp(p,to[side][i],x))
@@ -938,7 +950,7 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat,ha
         }
       }
     }
-    digits=digits.concat(guards,lowerObstacles(body))
+    digits=digits.concat(guards,lowerObstacles(body,from.shape))
   }
   const collisions=contacts(curve,digits)
   const excess=p=>exact?Math.abs(length(p)-limit):Math.max(0,length(p)-limit)

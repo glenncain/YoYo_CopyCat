@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import manifest from '../models/manifest.json' with {type:'json'}
 import {sampleCord as sample,fingerContacts} from '../web/cord.js'
+import {floorDepth} from '../web/contact.js'
 
 const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['1A'].profile])
 const sampleWeightCord=sample.bind(null,manifest.profiles[manifest.divisions['5A'].profile])
@@ -300,4 +301,18 @@ test('compact records restore wrists and tracks without inheriting confidence or
   assert.deepEqual(last.phase,['return'])
   assert.equal(last.confidence,undefined)
   assert.equal(hand.length,20)
+})
+
+test('every bundled demo keeps the mannequin and its floor, a fitted body does not',()=>{
+  for(const key of ['1A','2A','3A','4A','5A']){
+    const source=JSON.parse(readFileSync(new URL(`../resources/examples/${key}.json`,import.meta.url)))
+    const {frames}=expandMotion(source)
+    assert.ok(frames.every(f=>Object.values(f.shape).every(v=>v===1)),key)
+    assert.equal(floorDepth(frames),1.405)
+    for(const f of source.frames)f.body=f.body.map(p=>p.map(v=>.8*v))
+    const fitted=expandMotion(source).frames
+    for(const part of ['height','hips','thigh','shin','head'])
+      assert.ok(Math.abs(fitted[0].shape[part]-.8)<1e-3,part)
+    assert.ok(floorDepth(fitted)<1.405)
+  }
 })

@@ -2,6 +2,7 @@ import {t as localize,en} from './i18n.js'
 import * as T from 'three'
 import manifest from '../models/manifest.json' with {type:'json'}
 import {axleRadius,throatRatio,mountAngles,mountAt,cordRadius,surfacePath} from './groove.js'
+import {floorDepth} from './contact.js'
 import {position,sampleCord,fingerContacts} from './cord.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
@@ -182,7 +183,7 @@ function makeBody(root,lettering) {
   print.receiveShadow=true
   chest.add(print)
   const segments=[]
-  function limb(from,to,r1,r2,mat=white,rest=0) {
+  function limb(from,to,r1,r2,mat=white,part='') {
     const g=new T.Group()
     root.add(g)
     const shell=rig.limbShell
@@ -191,9 +192,9 @@ function makeBody(root,lettering) {
     mesh(g,surface(shell.inner),joint)
     mesh(g,surface(shell.rim),rim)
     const base=oval(root,joint,Array(3).fill(r1*shell.jointScale))
-    segments.push(body=>{
+    segments.push((body,across,shape)=>{
       base.position.copy(body[from])
-      const size=rest?body[from].distanceTo(body[to])/rest:1
+      const size=shape[part]??1
       base.scale.setScalar(size*r1*shell.jointScale)
       between(g,body[from],body[to],size)
     })
@@ -206,7 +207,7 @@ function makeBody(root,lettering) {
     oval(shoulder,rim,[.012,.043,.043],[sign*.07,0,0])
     oval(shoulder,white,[.012,.035,.035],[sign*.074,0,0])
     const clavicle=mesh(root,sphere,white)
-    segments.push((body,across,size)=>{
+    segments.push((body,across,{width:size})=>{
       shoulder.scale.setScalar(size)
       shoulder.position.copy(body[5+i])
       shoulder.quaternion.setFromUnitVectors(lateral,across)
@@ -216,8 +217,8 @@ function makeBody(root,lettering) {
     })
     limb(5+i,7+i,.061,.045)
     limb(7+i,9+i,...rig.forearmRadii,porcelain)
-    limb(11+i,13+i,...rig.thighRadii,white,rig.thigh)
-    limb(13+i,15+i,...rig.shinRadii,white,rig.shin)
+    limb(11+i,13+i,...rig.thighRadii,white,'thigh')
+    limb(13+i,15+i,...rig.shinRadii,white,'shin')
     const shoe=oval(root,joint,rig.shoeRadii)
     segments.push(body=>{
       shoe.quaternion.copy(pelvis.quaternion)
@@ -225,13 +226,12 @@ function makeBody(root,lettering) {
       shoe.position.set(0,0,rig.shoeOffsetZ).applyQuaternion(shoe.quaternion).add(body[15+i])
     })
   }
-  function pose(body){
+  function pose(body,shape){
     chest.position.lerpVectors(body[5],body[6],.5)
     const across=body[5].clone().sub(body[6]).normalize()
     pelvis.position.lerpVectors(body[11],body[12],.5)
-    const size=body[5].distanceTo(body[6])/rig.shoulders
-    chest.scale.set(size,chest.position.distanceTo(pelvis.position)/rig.torso,size)
-    pelvis.scale.fromArray(rig.pelvisRadii).multiplyScalar(body[11].distanceTo(body[12])/rig.hips)
+    chest.scale.set(shape.width,shape.height,shape.width)
+    pelvis.scale.fromArray(rig.pelvisRadii).multiplyScalar(shape.hips)
     pelvis.quaternion.setFromUnitVectors(lateral,body[11].clone().sub(body[12]).normalize())
     // Independent shoulder elevation should not rotate the pelvis off the legs.
     const torsoUp=chest.position.clone().sub(pelvis.position).normalize()
@@ -241,7 +241,7 @@ function makeBody(root,lettering) {
         torsoUp.clone().cross(front),torsoUp,front))
     }
     head.position.lerpVectors(body[3],body[4],.5)
-    head.scale.setScalar(body[3].distanceTo(body[4])/rig.ears||1)
+    head.scale.setScalar(shape.head)
     const headX=body[3].clone().sub(body[4]).normalize()
     // The fitted eyes are 6 mm above the ears, the nose 28 mm below.
     // Their weighted mean gives the head's forward axis without ball tracking.
@@ -259,10 +259,10 @@ function makeBody(root,lettering) {
       head.rotateX(.27)
       eyes.copy(head.position)
     }
-    between(neck,chest.position,head.position,head.scale.x*rig.neckRadius)
+    between(neck,chest.position,head.position,shape.head*rig.neckRadius)
     neck.scale.y*=.64
     neck.scale.z*=.9
-    segments.forEach(update=>update(body,across,size))
+    segments.forEach(update=>update(body,across,shape))
   }
   return {pose,head,eyes}
 }
@@ -569,7 +569,7 @@ export function studio(container,models,{panorama=false}={}){
     const a=frames[lo], b=frames[lo+1]||a
     const x=a===b?0:(t-a.t)/(b.t-a.t)
     const blend=(p,q)=>vec(p).lerp(vec(q||p),x)
-    const f={}
+    const f={shape:a.shape}
     for(const k of ['body','L','R','balls','axes']){
       if(a[k])f[k]=a[k].map((p,i)=>blend(p,b[k]?.[i]))
     }
@@ -599,7 +599,7 @@ export function studio(container,models,{panorama=false}={}){
     const active=settings.cord ? fingerContacts(clip.frames[idx].strings,model.scale.x<0,en) : null
     if(fingers && fingers.textContent!==(active?.text||''))fingers.textContent=active?.text||''
     body.visible=settings.rig
-    if(body.visible||panorama)poseBody(f.body)
+    if(body.visible||panorama)poseBody(f.body,f.shape)
     poseLeftHand(f.L,f.body,active?.pins)
     poseRightHand(f.R,f.body,active?.pins)
     hands.visible=true
@@ -619,7 +619,7 @@ export function studio(container,models,{panorama=false}={}){
       if(division.surfacePlayback){
         const pose=Object.fromEntries(['body','L','R','balls','axes'].map(key=>
           [key,f[key].map(v=>v.toArray())]))
-        drawCord(f.strings.map((route,j)=>surfacePath(route.map(p=>p.toArray()),j,{...pose,...f.contacts[j]},
+        drawCord(f.strings.map((route,j)=>surfacePath(route.map(p=>p.toArray()),j,{...pose,shape:f.shape,...f.contacts[j]},
           models.profiles[division.profile],mountAt(turns,j,idx,x)).map(vec)),radius)
       }else drawCord(f.strings,radius)
     }
@@ -662,7 +662,7 @@ export function studio(container,models,{panorama=false}={}){
       balls.clear()
       balls.add(...pool[profile].slice(0,count))
       // The floor follows the leg length of this performer.
-      grid.position.y=data.frames.reduce((y,{body})=>Math.min(y,body[15][1],body[16][1]),0)-manifest.rig.shoeRadii[1]
+      grid.position.y=-floorDepth(data.frames)
       show(t)
       if(!panorama)view()
     }
