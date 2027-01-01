@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from copycat.analysis import trace
-from copycat.analysis.trace import Course, Piece, add_lines, length, respond, select, trace_frame
+from copycat.analysis.trace import Course, Piece, add_lines, length, respond, select, trace_frame, wrapped
 from copycat.checks.linecheck import distances
 from copycat.motion import MotionFile, motion_json
 from motion_fixtures import opening_motion
@@ -164,6 +164,29 @@ class Writing(unittest.TestCase):
         files,_ = add_lines(files,{1:[]},visits=[["start","v1","end"]]*3,case="main")
         self.assertEqual(list(json.loads(files["observations"])["observations"][1]["lines"]),["hidden"])
         self.assertEqual(json.loads(files["hypotheses"])["cases"]["main"]["assignments"],[])
+
+    def test_strands_round_an_arm_are_left_to_the_marked_wrap(self):
+        routes = [["CW","L7","elbow","Y0","R7","Y0"],["CW","bend","R7","Y0"],["CW","bend","elbow","Y0"]]
+        self.assertEqual(wrapped(routes,{"elbow":{}},{"bend":[]}),[{1},set(),{0}])
+
+    def test_a_loop_along_a_forearm_and_back_is_skin_not_string(self):
+        joints = np.zeros((17,2))
+        joints[[7,9]] = (100,200),(300,200)
+        back = np.array([[300,205],[110,205],[110,195],[300,195.]])
+        self.assertGreater(trace.doubled(back,joints,500),trace.FOLD)
+        self.assertEqual(trace.doubled(back+(0,100),joints,500),0)
+        # A loop that hangs in front of it from elsewhere turns at the other end.
+        self.assertEqual(trace.doubled((400,400)-back,joints,500),0)
+        self.assertEqual(trace.doubled(np.array([[90,205],[310,205.]]),joints,500),0)
+        self.assertEqual(trace.skin({3:.01,4:0.,5:.02,6:.2,7:.01,8:.03,9:0.,12:.05}),{5,6,7,8})
+
+    def test_redrawn_whole_strands_enter_exposures_judged_to_be_empty(self):
+        found = {1:[Course(row(),0,True)]}
+        for redraw in (False,True):
+            files,summary = add_lines(self.files("not_visible"),found,redraw=redraw,visits=[["start","end"]]*3,case="main")
+            self.assertEqual(json.loads(files["observations"])["observations"][1]["status"],
+                             "partial" if redraw else "not_visible")
+            self.assertEqual(summary["lines"],int(redraw))
 
     def test_judged_exposures_are_left_alone(self):
         for files in (self.files("visible"),self.files("not_visible"),self.files(paired=[[0,2]])):

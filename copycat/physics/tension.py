@@ -300,13 +300,22 @@ def tighten(frames, index, division, turns, plan=None, budgets=None):
                          for j in range(max(0,i-EASE+1),min(len(rows),i+EASE)) if (other := rows[j].get(key))),
                         default=0.)
             share = max(s for s in flight.allowed if s <= max(0.,1-slack/flight.size)+1e-9)
-            shift(path,flight.first,flight.last,share*flight.move)
+            # Going round an obstacle can take more string than there is.
+            shift_within(frame,path,flight.first,flight.last,share*flight.move,None if budgets is None else budgets[i])
     release(frames,index,division,turns,plan,forces,skip,budgets)
 
 
 def shift(path, a, b, move):
     for j in range(a+1,b):
         path[j] = (np.asarray(path[j])+move[j-a]).round(7).tolist()
+
+
+def shift_within(frame, path, a, b, move, budget):
+    """Shift a run unless that takes more string than there is."""
+    before = path.copy()
+    shift(path,a,b,move)
+    if budget is not None and path_length(frame,path) > max(budget,path_length(frame,before)):
+        path[:] = before
 
 
 def release(frames, index, division, turns, plan, forces, skip, budgets):
@@ -366,9 +375,4 @@ def fall(frames, index, division, plan, strands, key, start, stop, skip, budgets
         picture = Picture(plan,i,frames[i])
         limits = [np.maximum(row,limit)+1e-6 for row,limit in zip(picture.errors(xyz),picture.slack)]
         move *= shares(xyz,a,b,move,obstacles,picture,limits)[-1]
-        path = frames[i]["strings"][index]
-        before = path.copy()
-        shift(path,a,b,move)
-        if budgets is not None and path_length(frames[i],path) > budgets[i]:
-            # There is no such material left to let go of.
-            path[:] = before
+        shift_within(frames[i],frames[i]["strings"][index],a,b,move,None if budgets is None else budgets[i])

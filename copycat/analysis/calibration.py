@@ -22,7 +22,8 @@ from copycat.checks.linecheck import enforce, path_pins
 SCAN, OVERLAP = 48, 6
 # A followed curve starts and ends this near its supports, metres. It gets a sample
 # every CURVE_STEP metres, as long as the whole string stays below CURVE_NODES samples.
-CURVE_REACH,CURVE_STEP,CURVE_NODES = .09,.035,44
+# Going round a finger takes up to ROUND metres of string that the curves must leave.
+CURVE_REACH,CURVE_STEP,CURVE_NODES,ROUND = .12,.035,44,.02
 
 
 def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, cord_lengths=None):
@@ -183,7 +184,8 @@ def seen_curves(frame, plan, i, scale):
     chords = sum(np.linalg.norm(np.subtract(anchor(frame,q),anchor(frame,p))) for p,q in zip(path,path[1:]))
     extra = sum(size-np.linalg.norm(b-a) for a,b,_,size in curves.values())
     # Perspective can show a loop longer than it is. It has to fit the string.
-    share = min(1.,(.98*plan.budgets[i]-chords)/extra)
+    room = .98*plan.budgets[i]-ROUND*sum(name not in ("CW","Y0") for name in path_pins(path).values())
+    share = min(1.,(room-chords)/extra)
     if share <= 0:
         return
     steps = max(CURVE_STEP,sum(size for *_,size in curves.values())/(CURVE_NODES-len(path)))

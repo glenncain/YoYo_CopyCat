@@ -147,6 +147,9 @@ class StoryTest(unittest.TestCase):
         self.assertGreater(rope._sudden([loop],[taut],SCALE),.2)
         self.assertGreater(rope._sudden([taut],[loop],SCALE),.2)
         self.assertEqual(rope._sudden([loop],[pulled],SCALE),0)
+        # Nor can it run past a finger from one strand to the next.
+        self.assertGreater(rope._sudden([loop,taut],[taut,loop],SCALE),.1)
+        self.assertEqual(rope._sudden([loop,taut],[loop,taut],SCALE),0)
 
 
 class Plan(dict):

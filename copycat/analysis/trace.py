@@ -39,6 +39,10 @@ ALIKE = .93         # least cosine to that colour
 JUMP = 14           # farthest a strand's error moves between nearby exposures, pixels
 LONG = 120          # a piece this long needs no neighbour to confirm it
 MISS = .035         # farthest a piece may point past the supports of its strand, metres
+# How near the forearm it runs, how loose it is and how much longer than the forearm,
+# metres: such a doubled strand is skin.
+LIMB,LOOSE,FOLD = .06,.25,.08
+TURN = .1           # a strand round an arm has to pass this near the arm mark, metres
 SAME = 4            # a piece this close to a drawn line adds nothing, pixels
 ROUGH = 10          # a drawn line this close to a traced one shows the same string, pixels
 PREFIX = "auto-"    # names of traced lines in an observation table
@@ -289,12 +293,72 @@ def _shown(points):
     return points[max(np.split(inside,np.flatnonzero(np.diff(inside) > 1)+1),key=len)]
 
 
-def courses(story, frames):
-    """Strands of a followed string, where its supports agree with the replay."""
-    return {i:[Course(p := _shown(s.points if s.shown is None else s.shown),j,s.seen >= SHOWN and length(p) >= LEAST)
-               for j,s in enumerate(guess.strands)]
-            if names(guess.supports) == tuple(path_pins(frames[i]["strings"][0]).values()) else []
-            for i,guess in story.items()}
+def wrapped(routes, wraps, guides):
+    """Strands of every exposure that turn round a part of the body, counted from the counterweight."""
+    over = []
+    for route in routes:
+        ahead = np.cumsum([node not in wraps and node not in guides for node in route])
+        over.append({int(k)-1 for node,k in zip(route,ahead) if node in wraps})
+    return over
+
+
+def doubled(points, joints, scale):
+    """How much longer than a forearm a strand is that seems to run along it and back, metres. Otherwise none.
+
+    The shine and the outline of the skin look like that.
+    """
+    link = np.diff(points,axis=0)
+    size,middle = np.linalg.norm(link,axis=1),(points[1:]+points[:-1])/2
+    if size.sum() < np.linalg.norm(points[-1]-points[0])+LOOSE*scale:
+        return 0.
+    most = 0.
+    for elbow,wrist in ((7,9),(8,10)):
+        bone = joints[wrist]-joints[elbow]
+        reach = max(np.linalg.norm(bone),1e-9)
+        beside = distances(middle,[joints[[elbow,wrist]]]) < LIMB*scale
+        u = (middle-joints[elbow])@bone/reach**2
+        # A loop that hangs in front of the arm from elsewhere does not turn back at the elbow.
+        turn = np.linalg.norm(middle-(points[0]+points[-1])/2,axis=1).argmax()
+        if u[turn] < min(u[0],u[-1]):
+            most = max(most,(size[beside&(u > 0)&(u < 1)].sum()-reach)/scale)
+    return most
+
+
+def skin(folds):
+    """Exposures with a clearly doubled strand, and those next to them where it is still doubled at all."""
+    marked = {i for i,most in folds.items() if most > FOLD}
+    for step in (1,-1):
+        for i in sorted(marked,reverse=step < 0):
+            while folds.get(i+step,0) > 0:
+                i += step
+                marked.add(i)
+    return marked
+
+
+def courses(story, frames, balls, scale, over):
+    """Strands of a followed string, where its supports agree with the replay.
+
+    The string is followed in the picture and knows no arms. `over` lists the
+    strands that turn round one on the way. They have to pass where the replay lays them.
+    """
+    def seen(i, points):
+        return project_points(np.array(points,float),frames[i]["balls"][0],np.array(balls[i][:2]),scale)
+
+    def kept(i, guess):
+        path = frames[i]["strings"][0]
+        pins,way = list(path_pins(path)),seen(i,[anchor(frames[i],key) for key in path])
+        return [j for j,strand in enumerate(guess.strands)
+                if (j not in over[i] or distances(way[pins[j]:pins[j+1]+1],[strand.points]).max() <= TURN*scale)
+                and not (i in bare and folds[i][j] > 0)]
+
+    folds = {i:[doubled(s.points,seen(i,frames[i]["body"]),scale) for s in guess.strands] for i,guess in story.items()}
+    bare = skin({i:max(row) for i,row in folds.items()})
+    found = {}
+    for i,guess in story.items():
+        same = names(guess.supports) == tuple(path_pins(frames[i]["strings"][0]).values())
+        found[i] = [Course(p := _shown(s.points if s.shown is None else s.shown),j,s.seen >= SHOWN and length(p) >= LEAST)
+                    for j in (kept(i,guess) if same else []) for s in (guess.strands[j],)]
+    return found
 
 
 def trace_project(file, folder, division, base, *, hypothesis=None, frames=None, redraw=False):
@@ -308,7 +372,8 @@ def trace_project(file, folder, division, base, *, hypothesis=None, frames=None,
     if division == "5A":
         data,_ = resolve(files,hypothesis)
         whole = dict(visits=visit_ids(data["tracks"][0]["routes"],len(solved)),case=spec.provenance["hypothesis"])
-        found = courses(follow_video(file,solved,spec,lo,hi),solved)
+        over = wrapped(spec.ropes[0].routes,spec.ropes[0]["bodyWraps"],spec.ropes[0]["guides"])
+        found = courses(follow_video(file,solved,spec,lo,hi),solved,spec.ropes[0]["ball"],spec["pixelsPerMeter"],over)
     else:
         found = trace_video(file,solved,spec,lo,hi)
     files,summary = add_lines(files,found,redraw=redraw,**whole)
@@ -339,8 +404,8 @@ def add_lines(files, found, *, redraw=False, visits=None, case=None):
     Drawn lines stay. Complete exposures, exposures without visible string and
     paired sections were judged by eye, so they are left alone as well. Lines
     from an earlier run are replaced. With `redraw`, a drawn line that no rule
-    names gives way to traced lines along the same string. Whole strands are
-    bound to their supports: `visits` lists the support ids of each exposure in `case`.
+    names gives way to traced lines along the same string, and whole strands
+    also enter exposures that were judged to show no string. They are bound to their supports: `visits` lists the support ids of each exposure in `case`.
     """
     table,source,rules = (json.loads(files[k]) for k in ("observations","hypotheses","constraints"))
     def stale(row):
@@ -353,10 +418,12 @@ def add_lines(files, found, *, redraw=False, visits=None, case=None):
     named = {(rule["frame"],rule["line"]) for rule in rules.get("lines",[])}
     named |= {(rule["frame"],rule["line"]) for each in source["cases"].values()
               for rule in each.get("assignments",[])}
+    # A whole string is followed from what shows before and after. It finds string the eye passed over.
+    judged = ("visible",) if visits and redraw else ("visible","not_visible")
     lines = frames = redrawn = 0
     for row in table["observations"]:
         i = row["frame"]
-        if (i not in found or row["status"] in ("visible","not_visible")
+        if (i not in found or row["status"] in judged
                 or any(a <= i <= b for a,b in rules.get("paired",[]))):
             continue
         drawn = {name:line for name,line in row["lines"].items() if not name.startswith(PREFIX)}
@@ -380,7 +447,7 @@ def add_lines(files, found, *, redraw=False, visits=None, case=None):
         frames += bool(fresh)
         if visits:
             source["cases"][case].setdefault("assignments",[]).extend(
-                dict(cord=p.cord,frame=i,line=f"{PREFIX}{n}",between=visits[i][p.span:p.span+2],
+                dict(cord=p.cord,frame=i,line=f"{PREFIX}{n}",between=visits[i][p.span:p.span+2],whole=True,
                      evidence="自动描线，沿整绳追踪得到") for n,p in enumerate(fresh))
         elif len(source["tracks"]) > 1:
             for each in source["cases"].values():

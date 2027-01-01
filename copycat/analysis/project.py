@@ -1,9 +1,11 @@
 """Compile a selected explanation and its shared evidence into a solver plan."""
 import hashlib
 import json
+from math import dist
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 from pydantic import Field, model_validator
 
 from copycat.analysis.calibration_spec import (
@@ -14,11 +16,16 @@ from copycat.analysis.calibration_spec import (
 from copycat.analysis.draft import (
     Candidates, Ledger, TrackCorrection, checked_candidates, replace_samples, validate_ledger,
 )
+from copycat.checks.linecheck import distances
 from copycat.analysis.timeline import Interval, Timeline, compile_timeline, timelines
 from copycat.editing import Edit, SetObservations, apply_edits, checked_patch
 from copycat.motion import DIVISIONS, Record
 from copycat.physics.length import validate_options
 from copycat.physics.axle import AxlePlan
+
+
+ROOM = .95          # the guides have to fit into this share of the string next to what is traced
+AGREE = .06         # a guide this near a traced line is confirmed by it, metres
 
 
 class Stroke(Record):
@@ -29,7 +36,14 @@ class Stroke(Record):
 class Assignment(Stroke):
     cord: Index
     between: tuple[VisitId, VisitId] | None = None
+    whole: bool = Field(False, description="标线从一个支点画到另一个支点，取代该股在本帧的导向点")
     evidence: Evidence
+
+    @model_validator(mode="after")
+    def check_whole(self):
+        if self.whole and not self.between:
+            raise ValueError("whole 须同时用 between 写明两端支点")
+        return self
 
 
 class TrackOverride(Record):
@@ -206,6 +220,62 @@ def _bind_lines(data, rows, case, rules, name, cases):
         data["observations"].append(target)
 
 
+def _replace_guides(data, rows, assignments):
+    """A strand that is seen from end to end needs no guides in that exposure.
+
+    One or two guides that the line confirms stay. They mark what the string
+    lies over, where a longer row only draws its curve. Guides of another
+    strand go as well where the string is too short for both.
+    """
+    def size(points):
+        return sum(dist(p,q) for p,q in zip(points,points[1:]))/data["pixelsPerMeter"]
+
+    def drawn(track, i, node):
+        t,x,y = zip(*(row[:3] for row in track["guides"][node]))
+        return np.interp(i,t,x),np.interp(i,t,y)
+
+    for k,track in enumerate(data["tracks"]):
+        whole,used = {},{}          # traced lines by the support they start from, and their length
+        for rule in assignments:
+            if rule.whole and rule.cord == k:
+                line = rows[rule.frame]["lines"][rule.line]
+                whole.setdefault(rule.frame,{})[rule.between[0]] = np.asarray(line,float)
+                used[rule.frame] = used.get(rule.frame,0.)+size(line)
+        if not whole:
+            continue
+        kept = {name for _,row in track.get("guideDepthMm",[]) for name in row}|{"FREE"}
+        guides = track.get("guides",{}).keys()-kept
+        routes,keys = [],track["routes"]
+        names = visit_ids(keys,len(data["observations"]))
+        for key,stop in zip(keys,[r["startFrame"] for r in keys[1:]]+[len(data["observations"])]):
+            for i in range(key["startFrame"],stop):
+                ids,owner,laid = iter(names[i]),None,{}
+                spare = track["cordLength"]*ROOM-used.get(i,0.)
+                for node in key["nodes"]:
+                    if visit_ref(node) not in (None,"arm"):
+                        owner = next(ids)
+                    elif isinstance(node,str) and node in guides:
+                        laid.setdefault(owner,[]).append(node)
+                gone = set()
+                for owner,row in laid.items() if i in whole else ():
+                    places = np.array([drawn(track,i,node) for node in row])
+                    if owner in whole[i]:
+                        away = distances(places,[whole[i][owner]]).max()/data["pixelsPerMeter"]
+                        if len(row) <= 2 and away < AGREE:
+                            continue
+                    elif size(places) <= spare:
+                        continue
+                    gone.update(row)
+                nodes = [node for node in key["nodes"] if not (isinstance(node,str) and node in gone)]
+                row = dict(key,startFrame=i,nodes=nodes)
+                if not routes or nodes != routes[-1]["nodes"] or i == key["startFrame"]:
+                    routes.append(row)
+        track["routes"] = routes
+        used = {node for row in routes for node in row["nodes"] if isinstance(node,str)}
+        if track.get("curves"):
+            track["curves"] = [name for name in track["curves"] if name in used]
+
+
 def compile_calibration(ledger, hypotheses, constraints, candidates=None, *, hypothesis=None,
                         length_mode=None, cord_lengths=None):
     source = Hypotheses.model_validate(hypotheses)
@@ -289,6 +359,7 @@ def compile_calibration(ledger, hypotheses, constraints, candidates=None, *, hyp
             if sample and target[key][i]!=sample:
                 raise ValueError(f"第 {i} 帧 {key} 已有直接观测，请先复核观测")
     _bind_lines(data, rows, case, rules, name, source.cases)
+    _replace_guides(data, rows, case.assignments)
     plan = CalibrationPlan(data)
     if "grips" in take and list(candidates["gripJoints"]) != grip_joints(source.division, plan.get("hand")):
         raise ValueError("首条路线的系绳指与候选握点不符，请独立标注 grips")

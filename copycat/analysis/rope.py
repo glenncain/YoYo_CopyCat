@@ -38,7 +38,7 @@ REACH = .15                 # distance from the expected strand that costs as mu
 JOINT = .025                # a sharp turn between two lines, metres
 PIECES,BEAM,CHAIN,NEXT = 22,20,5,6
 # Costs in the comparison of two explanations.
-MISSED,UNSEEN,MOVED,LONGER,TURNED,LOST,GONE,RETIMED,SWITCHED = .5,.45,.35,.5,.02,.5,.8,.03,.02
+MISSED,UNSEEN,MOVED,LONGER,TURNED,LOST,GONE,SLID,RETIMED,SWITCHED = .5,.45,.35,.5,.02,.5,.8,.4,.03,.02
 CLOSE = .03         # string and line this far apart are no longer the same, metres
 JUMP = .12          # the surprise of a seen strand counts up to here, metres
 WOUND = .08         # string the yo-yo may take up between two exposures, metres
@@ -471,11 +471,18 @@ def judge(strands, gaps, seen, hubs, total, scale):
 
 
 def _sudden(old, new, scale):
-    """Slack is given and taken by supports that near or part. More than that cannot come or go at once."""
-    had,have = (np.array([(s.length,np.linalg.norm(s.points[-1]-s.points[0])) for s in strands]).sum(0)
-                for strands in (old,new))
-    slack,parted = (have[0]-have[1])-(had[0]-had[1]),have[1]-had[1]
-    return GONE*max(0,max(-slack-max(0,parted),slack-max(0,-parted))/scale-WOUND)
+    """Slack is given and taken by supports that near or part. More than that cannot come or go at once.
+
+    Nor does it run past a support from one strand to the next within one exposure.
+    """
+    had,have = (np.array([(s.length,np.linalg.norm(s.points[-1]-s.points[0])) for s in strands]) for strands in (old,new))
+    def excess(before, after):
+        slack,parted = (after[...,0]-after[...,1])-(before[...,0]-before[...,1]),after[...,1]-before[...,1]
+        return np.maximum(0,np.maximum(-slack-np.maximum(0,parted),slack-np.maximum(0,-parted))/scale-WOUND)
+    cost = GONE*float(excess(had.sum(0),have.sum(0)))
+    if len(had) == len(have):
+        cost += SLID*float(excess(had,have).sum())/2
+    return cost
 
 
 def follow(frames, balls, found, windows, total, scale, fps, *, timing=2, back=False):

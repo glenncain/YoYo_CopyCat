@@ -5,7 +5,7 @@ import numpy as np
 from calibration_projects import single_plan
 from copycat.physics.cord import anchor, arc
 from copycat.physics.fingers import hand_shell_penetrations, penetrations
-from copycat.physics.tension import tighten
+from copycat.physics.tension import shift_within, tighten
 from motion_fixtures import opening_motion
 
 
@@ -80,6 +80,17 @@ class Tension(unittest.TestCase):
                 for a,b in zip(points(frames[0]),points(frames[0])[1:])]
         self.assertGreater(min(gaps),.025)
         self.assertGreater(bow(frames[0]),.015)
+
+    def test_a_run_takes_no_more_string_than_there_is(self):
+        frame, = sagging()
+        path = frame["strings"][0]
+        before,size = path.copy(),arc(points(frame))[-1]
+        # A detour round an obstacle. The first try has no string for it.
+        detour = np.array([0,-.1,0])*np.sin(np.linspace(0,np.pi,len(path)))[:,None]
+        shift_within(frame,path,0,len(path)-1,detour,size+.01)
+        self.assertEqual(path,before)
+        shift_within(frame,path,0,len(path)-1,detour,size+1)
+        self.assertGreater(arc(points(frame))[-1],size+.01)
 
     def test_an_open_loop_on_one_axle_stays_open(self):
         frames = sagging()

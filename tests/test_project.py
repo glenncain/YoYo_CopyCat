@@ -59,6 +59,34 @@ class ExplanationBranches(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"摘要"):
             inspect_calibration(data,"1:1",project=b,report=a.provenance)
 
+    def test_a_line_drawn_from_end_to_end_replaces_the_guides_of_its_strand(self):
+        track = self.source["tracks"][0]
+        track["guides"] = {name:[[0,x,y],[3,x,y]] for name,x,y in (("near",15,20),("far",25,60))}
+        self.branch["edits"][0]["shape"] = [
+            dict(start=1,end=2,between=["tie","index"],via=["near"]),dict(start=1,end=2,between=["index","end"],via=["far"])]
+        rule = self.branch["assignments"][0]
+        for whole in (False,True):
+            rule["whole"] = whole
+            _,plan = resolve(self.files(),"pickup")
+            routes = plan.ropes[0].routes
+            self.assertEqual(routes[1],["R10","near","L7",*([] if whole else ["far"]),"Y0"])
+            self.assertEqual(routes[2],["R10","near","L7","far","Y0"])
+        # A single guide next to the line marks what the string lies over. It stays.
+        track["guides"]["far"] = [[0,10,5],[3,10,5]]
+        self.assertEqual(resolve(self.files(),"pickup")[1].ropes[0].routes[1],["R10","near","L7","far","Y0"])
+        track["guides"]["far"] = [[0,25,60],[3,25,60]]
+        # Guides of the other strand go as well once there is no string left for them.
+        self.ledger["observations"][1]["lines"]["short"] = [[1,2],[440,5]]
+        self.source["observationsSha256"] = hashlib.sha256(encode(self.ledger)).hexdigest()
+        track["guides"]["wide"] = [[0,15,90],[3,15,90]]
+        self.branch["edits"][0]["shape"][0]["via"] = ["near","wide"]
+        routes = resolve(self.files(),"pickup")[1].ropes[0].routes
+        self.assertEqual(routes[1],["R10","L7","Y0"])
+        self.assertEqual(routes[2],["R10","near","wide","L7","far","Y0"])
+        del rule["between"]
+        with self.assertRaisesRegex(ValueError,"between"):
+            resolve(self.files(),"pickup")
+
     def test_hypothesis_patch_never_changes_other_case_or_observations(self):
         files = self.files()
         _, plan = resolve(files,"pickup")
