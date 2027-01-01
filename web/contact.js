@@ -7,7 +7,14 @@ const headCenter=body=>lerp(body[3],body[4],.5)
 const shoulderCenter=body=>lerp(body[5],body[6],.5)
 function headAndNeck(body){
   const head=headCenter(body),base=shoulderCenter(body)
-  return [[head,head,manifest.rig.headRadius+guardPad],[base,head,manifest.rig.neckRadius+guardPad]]
+  const ears=distance(body[3],body[4]),size=ears>1e-8?ears/manifest.rig.ears:1
+  return [[head,head,size*manifest.rig.headRadius+guardPad],[base,head,size*manifest.rig.neckRadius+guardPad]]
+}
+// Trunk shells follow the shoulder width and torso length of the performer.
+const girth=body=>distance(body[5],body[6])/manifest.rig.shoulders
+function chestSize(body){
+  const width=girth(body)
+  return [width,distance(shoulderCenter(body),lerp(body[11],body[12],.5))/manifest.rig.torso,width]
 }
 function chestAxes(body){
   const axis=sub(shoulderCenter(body),lerp(body[11],body[12],.5))
@@ -32,7 +39,8 @@ function lowerObstacles(body){
   for(let j=11;j<=14;j++){
     const a=body[j],b=body[j+2]
     if(!a||!b||distance(a,b)<1e-8)continue
-    const [r,s]=j<13?rig.thighRadii:rig.shinRadii
+    const size=distance(a,b)/(j<13?rig.thigh:rig.shin)
+    const [r,s]=(j<13?rig.thighRadii:rig.shinRadii).map(v=>v*size)
     const bend=lerp(a,b,rig.legTaperStart)
     guards.push({a,b:bend,radius:r+pad,centers:[],wide:true},
       {a:bend,b,radius:r+pad,taper:r-s,centers:[],wide:true})
@@ -45,7 +53,8 @@ function lowerObstacles(body){
     const [x,y,z]=unit(sub(body[11],body[12]))
     const k=1+x<1e-14?0:1/(1+x)
     const pelvis=k ? [[x,y,z],[-y,1-y*y*k,-y*z*k],[-z,-y*z*k,1-z*z*k]] : [[-1,0,0],[0,1,0],[0,0,-1]]
-    oval(lerp(body[11],body[12],.5),pelvis,rig.pelvisRadii)
+    oval(lerp(body[11],body[12],.5),pelvis,
+      rig.pelvisRadii.map(r=>r*distance(body[11],body[12])/rig.hips))
     // The renderer yaws each shoe about the pelvis's local Y axis, then
     // offsets the centre of its ellipsoid forward from the ankle.
     for(let i=0;i<2;i++){
@@ -58,7 +67,10 @@ function lowerObstacles(body){
     }
   }
   const axes=chestAxes(body)
-  if(axes)oval(shoulderCenter(body).map((v,i)=>v+rig.waistOffsetY*axes[1][i]),axes,rig.waistRadii)
+  if(axes){
+    const size=chestSize(body)
+    oval(shoulderCenter(body).map((v,i)=>v+size[1]*rig.waistOffsetY*axes[1][i]),axes,rig.waistRadii.map((r,i)=>r*size[i]))
+  }
   return guards
 }
 const lerp=(a,b,t)=>a.map((v,i)=>v+t*(b[i]-v))
@@ -549,21 +561,25 @@ const chestPlanes=(()=>{
   }
   return normals.map(n=>{
     const radial=Math.hypot(n[0],n[2]*rig.chestScaleZ)
-    return [n,Math.max(...rig.chestProfile.map(([r,y])=>radial*r+n[1]*y))+guardPad]
+    return [n,Math.max(...rig.chestProfile.map(([r,y])=>radial*r+n[1]*y))]
   })
 })()
 
 function torsoMargins(body,curve,obstacles){
-  const center=shoulderCenter(body)
-  for(const p of [body[5],body[6]])obstacles.push([p,p,rig.shoulderRadius+guardPad])
+  const center=shoulderCenter(body),size=girth(body)
+  for(const p of [body[5],body[6]])obstacles.push([p,p,size*rig.shoulderRadius+guardPad])
   if(!body[11]||!body[12])return
   const axes=chestAxes(body)
   if(!axes)return
-  const [side,up,front]=axes
+  const [side,up,front]=axes,trunk=chestSize(body)
+  const planes=chestPlanes.map(([n,h])=>{
+    const scaled=n.map((v,i)=>v/trunk[i]),norm=Math.hypot(...scaled)
+    return [scaled.map(v=>v/norm),h/norm+guardPad]
+  })
   for(const sign of [1,-1]){
-    const [x,y,z]=rig.collar
+    const [x,y,z]=rig.collar.map((v,i)=>v*trunk[i])
     const collar=center.map((c,k)=>c+sign*x*side[k]+y*up[k]+z*front[k])
-    obstacles.push([collar,body[sign===1?5:6],rig.clavicleRadius+guardPad])
+    obstacles.push([collar,body[sign===1?5:6],size*rig.clavicleRadius+guardPad])
   }
   const local=curve.map(p=>{
     const q=sub(p,center)
@@ -571,7 +587,7 @@ function torsoMargins(body,curve,obstacles){
   })
   return (i,limit)=>{
     let margin=0
-    for(const [n,h] of chestPlanes){
+    for(const [n,h] of planes){
       margin=Math.max(margin,Math.min(dot(n,local[i-1]),dot(n,local[i]))-h)
       if(margin>=limit)return limit
     }

@@ -14,6 +14,7 @@ from copycat.physics.length import path_length
 from copycat.physics.fingers import (audit, clearance_mm, contact_timeline, finger_report,
                                      hand_shell_penetrations, sampled_penetrations, segment_pairs)
 from copycat.physics.surface import section, transport_normal, unit
+from copycat.physics.torso import head_size
 from copycat.physics.torso import arm_torso_gap
 from copycat.playback import sample
 from copycat.checks.quality import metrics
@@ -48,15 +49,16 @@ def weight_track(frames, ball_radius_m):
     centers = np.array([f["weight"] for f in frames])
     scores = [f.get("weightConfidence") for f in frames]
     radius = CATALOG["counterweight"]["diameterMm"]/2000
+    body = np.array([f["body"] for f in frames])
 
     return dict(**track_metrics(centers, scores),
-                head=sweep(centers-np.array([f["body"][3:5] for f in frames]).mean(1), radius+RIG["headRadius"]),
+                head=sweep(centers-body[:,3:5].mean(1), radius+head_size(body).max()*RIG["headRadius"]),
                 ball=sweep(centers-np.array([f["balls"][0] for f in frames]), radius+ball_radius_m))
 
 
 def ball_head_mm(body, balls, radius):
     center = body[3:5].mean(0)
-    gap = np.linalg.norm(balls-center,axis=1).min()-RIG["headRadius"]-radius
+    gap = np.linalg.norm(balls-center,axis=1).min()-head_size(body)*RIG["headRadius"]-radius
     return round(float(gap)*1000,3)
 
 
@@ -72,7 +74,7 @@ def nape_crossings(body,points):
     t = side[ids]/(side[ids]-side[ids+1])
     hits = p[ids]+(p[ids+1]-p[ids])*t[:,None]
     height = hits@up
-    valid = (height>=-RIG["neckRadius"]) & (height<=length)
+    valid = (height>=-head_size(body)*RIG["neckRadius"]) & (height<=length)
     return (1000*(hits[valid]@rear)).round(3).tolist()
 
 

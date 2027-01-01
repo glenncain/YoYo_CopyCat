@@ -33,7 +33,7 @@ test('bearing compensation preserves bends over the turned waist, pelvis and leg
     const sections=[[0,-.493,rig.pelvisRadii[2]],[0,rig.waistOffsetY-.004,rig.waistRadii[2]]]
     for(let i=0;i<2;i++){
       const x=i?-.106:.106
-      body[5+i]=rotate([i?-.19:.19,0,0])
+      body[5+i]=rotate([(i?-1:1)*rig.shoulders/2,0,0])
       body[11+i]=rotate([x,-.493,0])
       body[13+i]=rotate([x,-.943,0])
       body[15+i]=rotate([x,-1.383,0])

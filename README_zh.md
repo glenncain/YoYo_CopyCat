@@ -12,6 +12,7 @@
 - **手臂和双手避让**。求解器检查双臂与转动中躯干的间隙，在双绳绕腕时调整掌向。单绳标定时，即使绳长已经达标，求解器仍会尝试调整自由绳段以避开身体。[诊断报告](skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)列出双手可能交叠的源帧和帧间时刻。
 - **腿下穿绳**。[回放诊断](skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)会标出相邻两次绘制之间疑似穿腿换侧的绳段。离绳动作松尾后，可[单独标注绳尾深度](skills/yoyo-analysis/references/CALIBRATION.md#自由端)。
 - **正面动作平面**。单球正面绳技可在标定中让双手、球、球轴和绳子处在胸前的[同一竖直平面](skills/yoyo-analysis/references/CALIBRATION.md#正面动作平面)，绕手臂或身体的绳段保留各自深度。
+- **人物比例**。肩宽、手臂、躯干、双腿和头部按[每位玩家的画面比例](skills/yoyo-analysis/references/CALIBRATION.md#体型与平面深度)测量，手肘和双脚落在视频中的位置。
 - **自动描绳**。对已标定的片子，[`trace`](skills/yoyo-analysis/references/LINE_EVIDENCE.md#自动描线)沿已有回放逐帧寻找可见的绳，留空无法确认的部分，把描线写成新的标定，再求解一次可更贴近原片。
 - **单机位三维回放**：从原片重建人体骨架、双手、悠悠球、绳路、球轴接触和运动轨迹，并在可交互的三维场景中播放。
 - **练习工具**：自由旋转和缩放、预设视角、镜像练习、动作拆解、循环当前步骤、0.25×–2× 慢放和逐帧查看。

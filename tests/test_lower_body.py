@@ -20,8 +20,8 @@ def standing():
         body[5+i,0] = sign*RIG["shoulders"]/2
         body[7+i] = [sign*.4,-.18,0.]
         body[9+i] = [sign*.5,-.3,0.]
-        body[11+i::2,0] = sign*.11
-        body[11+i::2,1] = [-.5,-.94,-1.38]
+        body[11+i::2,0] = sign*RIG["hips"]/2
+        body[11+i::2,1] = -np.cumsum([RIG["torso"],RIG["thigh"],RIG["shin"]])
     return body
 
 
@@ -46,9 +46,22 @@ class LowerBodyContact(unittest.TestCase):
                     gaps = lower_body_gaps(body,strand,chest_frame(body))[0]
                     self.assertTrue(np.isposinf(gaps[i-4,0]))
 
+    def test_every_shell_scales_with_a_smaller_performer(self):
+        body = standing()
+        body[3:5,0] = [RIG["ears"]/2,-RIG["ears"]/2]
+        rows = np.r_[LOWER_BODY,TORSO]
+        for p in ([[-.5,-.2,.3],[.5,-.2,.35]],[[-.5,-1.1,.3],[.5,-.9,.3]],[[-.3,.2,.4],[.3,.25,.4]]):
+            full = body_gaps(body,np.array(p))[0]+CORD_RADIUS
+            small = body_gaps(.7*body,.7*np.array(p))[0]+CORD_RADIUS
+            # Shoes keep their size. The last row is the head.
+            keep = np.isfinite(full[:,0])
+            keep[[LOWER_BODY.stop-4,LOWER_BODY.stop-3]] = False
+            keep = keep & np.isin(np.arange(len(full)),np.r_[rows,len(full)-1])
+            np.testing.assert_allclose(small[keep],.7*full[keep],atol=1e-9)
+
     def test_pelvis_follows_hips_and_waist_follows_shoulders(self):
         for shell,bones,row,height in (
-                ("pelvisRadii",slice(11,17),-2,-.5),
+                ("pelvisRadii",slice(11,17),-2,-RIG["torso"]),
                 ("waistRadii",slice(5,7),-1,RIG["waistOffsetY"])):
             with self.subTest(shell=shell):
                 body = standing()
@@ -113,7 +126,7 @@ class LowerBodyContact(unittest.TestCase):
 
     def test_moving_shin_intersects_a_free_strand_only_between_samples(self):
         frames = []
-        path = np.array([[0.,-1.1,0.],[.22,-1.1,0.]])
+        path = np.array([[0.,-1.1,0.],[RIG["hips"],-1.1,0.]])
         for i,z in enumerate((-.08,.08)):
             body = standing()
             body[[13,15],2] = z

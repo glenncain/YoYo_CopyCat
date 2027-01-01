@@ -3,12 +3,12 @@ import numpy as np
 from copycat.physics.cord import anchor, arc
 from copycat.physics.factors import FactorGraph
 from copycat.playback import sample
-from copycat.physics.torso import chest_frame, chest_gaps
+from copycat.physics.torso import chest_frame, chest_gaps, chest_size, girth, head_size
 from copycat.motion import CORD_RADIUS, GEOMETRY, RIG, Failures
 
 # Tapered capsules enclose the rendered shells and wrist bands.
 # Include the visible cord radius (scene.js), even on the outer bend.
-RADII = np.array(RIG["armGuardRadii"]*2+[[RIG["neckRadius"]]*2])+CORD_RADIUS
+RADII = np.array(RIG["armGuardRadii"]*2)+CORD_RADIUS
 WRAP_SEGMENTS = 6
 WRIST_SEGMENTS = RIG["wristSegments"]
 LIMBS = ("LUpperArm","LForearm","RUpperArm","RForearm")
@@ -62,8 +62,8 @@ def nape_arc(body,entry,lift):
     angle = np.pi*max(0.,lift-.5)
     direction = np.cos(angle)*rear+np.sin(angle)*up
     pad = CORD_RADIUS+.006
-    radius = max(RIG["neckRadius"]+pad,
-                 np.sqrt(max(0.,(RIG["headRadius"]+pad)**2-(length-height)**2)))
+    radius = max(head_size(body)*RIG["neckRadius"]+pad,
+                 np.sqrt(max(0.,(head_size(body)*RIG["headRadius"]+pad)**2-(length-height)**2)))
     extent = np.pi/2+np.radians(33)*max(0.,1-2*lift)
     angles = np.linspace(-extent,extent,WRAP_SEGMENTS+1)[:,None]
     if entry=="L":
@@ -100,12 +100,13 @@ def thigh_arc(body, side, entry, along):
     if entry == "R":
         lateral = -lateral
     angles = np.linspace(0,np.pi,WRAP_SEGMENTS+1)[:,None]
-    radius = np.interp(along,[TAPER_START,1],RIG["thighRadii"])+CORD_RADIUS+.005
+    size = np.linalg.norm(axis)/RIG["thigh"]
+    radius = size*np.interp(along,[TAPER_START,1],RIG["thighRadii"])+CORD_RADIUS+.005
     return center+radius/np.cos(np.pi/(2*WRAP_SEGMENTS))*(np.cos(angles)*lateral+np.sin(angles)*down)
 
 
 def arm_gaps(body,p):
-    return _capsule_gaps(body[[5,7,6,8]],body[[7,9,8,10]],p,RADII[:len(LIMBS)])
+    return _capsule_gaps(body[[5,7,6,8]],body[[7,9,8,10]],p,RADII)
 
 
 def _capsule_gaps(start,end,p,radii):
@@ -173,7 +174,7 @@ def head_gaps(body,p):
         v = np.array([0.,1.,0.] if abs(axis[1])<.95 else [0.,0.,1.])
         v -= axis*(axis@v)
         normal[i] = v/np.linalg.norm(v)
-    return distance-RIG["headRadius"]-CORD_RADIUS,u,normal
+    return distance-head_size(body)*RIG["headRadius"]-CORD_RADIUS,u,normal
 
 
 # The leg shells keep their widest radius near the proximal joint.
@@ -181,6 +182,7 @@ def head_gaps(body,p):
 # bulge, the joint sphere and the rim in scene.js.
 TAPER_START = RIG["legTaperStart"]
 LEG_RADII = np.repeat([RIG["thighRadii"],RIG["shinRadii"]],2,axis=0)
+LEG_LENGTHS = np.repeat([RIG["thigh"],RIG["shin"]],2)
 LEG_SHELLS = np.vstack((LEG_RADII[:,[0,0]],LEG_RADII))
 LOWER_PARTS = ("LThigh","RThigh","LShin","RShin")*2+("LShoe","RShoe","pelvis","waist")
 LOWER_BODY = slice(len(LIMBS),len(LIMBS)+len(LOWER_PARTS))
@@ -231,11 +233,13 @@ def _pelvis_axes(lateral):
 def lower_body_gaps(body,p,basis,radius=CORD_RADIUS):
     """Free space for a polyline with a scalar or per-edge outer radius."""
     start,end = body[11:15],body[13:17]
+    length = np.linalg.norm(end-start,axis=1)
     bend = start+TAPER_START*(end-start)
-    gaps,u,normals = _capsule_gaps(np.vstack((start,bend)),np.vstack((bend,end)),p,LEG_SHELLS)
+    gaps,u,normals = _capsule_gaps(np.vstack((start,bend)),np.vstack((bend,end)),p,
+                                   LEG_SHELLS*np.tile(length/LEG_LENGTHS,2)[:,None])
     # Some synthetic rigs omit the lower body. A zero-length limb has no
     # direction and must not introduce a phantom leg at the origin.
-    gaps[np.tile(np.linalg.norm(end-start,axis=1)<1e-8,2)] = np.inf
+    gaps[np.tile(length<1e-8,2)] = np.inf
     rows = [np.vstack((gaps,np.full((4,len(p)-1),np.inf))),
             np.vstack((u,np.zeros((4,len(p)-1)))),
             np.concatenate((normals,np.zeros((4,len(p)-1,3))))]
@@ -250,12 +254,14 @@ def lower_body_gaps(body,p,basis,radius=CORD_RADIUS):
             center = body[15+i]+RIG["shoeOffsetZ"]*shoe[2]
             for row,v in zip(rows,_ellipsoid_gap(center,shoe,RIG["shoeRadii"],p)):
                 row[i-4] = v
-        hips = _ellipsoid_gap(body[11:13].mean(0),axes,RIG["pelvisRadii"],p)
+        hips = _ellipsoid_gap(body[11:13].mean(0),axes,
+                              np.linalg.norm(lateral)/RIG["hips"]*np.array(RIG["pelvisRadii"]),p)
         for row,v in zip(rows,hips):
             row[-2] = v
     if basis is not None:
         base,axes = basis
-        waist = _ellipsoid_gap(base+axes[1]*RIG["waistOffsetY"],axes,RIG["waistRadii"],p)
+        size = chest_size(body)
+        waist = _ellipsoid_gap(base+axes[1]*size[1]*RIG["waistOffsetY"],axes,size*np.array(RIG["waistRadii"]),p)
         for row,v in zip(rows,waist):
             row[-1] = v
     rows[0] -= radius
@@ -268,22 +274,24 @@ def body_gaps(body,p):
     end = np.vstack((body[[7,9,8,10]],body[3:5].mean(0)))
     basis = chest_frame(body)
     shoulders = body[5:7]
+    size = girth(body)
+    neck = np.full(2,head_size(body)*RIG["neckRadius"]+CORD_RADIUS)
     if basis is None:
         start = np.vstack((start[:-1],shoulders,start[-1]))
         end = np.vstack((end[:-1],shoulders,end[-1]))
-        radii = np.vstack((RADII[:-1],np.full((2,2),RIG["shoulderRadius"]+CORD_RADIUS),RADII[-1]))
+        radii = np.vstack((RADII,np.full((2,2),RIG["shoulderRadius"]+CORD_RADIUS),neck))
     else:
         base,axes = basis
-        collars = np.array([RIG["collar"]]*2)
+        collars = chest_size(body)*np.array([RIG["collar"]]*2)
         collars[1,0] *= -1
         start = np.vstack((start[:-1],shoulders,base+collars@axes,start[-1]))
         end = np.vstack((end[:-1],shoulders,shoulders,end[-1]))
-        shell = np.repeat([RIG["shoulderRadius"],RIG["clavicleRadius"]],2)
-        radii = np.vstack((RADII[:-1],np.tile(shell[:,None],(1,2))+CORD_RADIUS,RADII[-1]))
+        shell = size*np.repeat([RIG["shoulderRadius"],RIG["clavicleRadius"]],2)
+        radii = np.vstack((RADII,np.tile(shell[:,None],(1,2))+CORD_RADIUS,neck))
     capsules = _capsule_gaps(start,end,p,radii)
     if basis is not None:
         capsules = tuple(np.concatenate((a[:-1],b[None],a[-1:]))
-                         for a,b in zip(capsules,chest_gaps(basis,p)))
+                         for a,b in zip(capsules,chest_gaps(body,basis,p)))
     lower = lower_body_gaps(body,p,basis)
     return tuple(np.concatenate((a[:len(LIMBS)],b,a[len(LIMBS):],h[None]))
                  for a,b,h in zip(capsules,lower,head_gaps(body,p)))

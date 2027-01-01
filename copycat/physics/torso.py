@@ -23,6 +23,31 @@ def chest_planes():
 NORMALS,OFFSETS = chest_planes()
 
 
+def girth(body):
+    """Shoulder width relative to the mannequin, for shells that keep their shape."""
+    return np.linalg.norm(body[...,5,:]-body[...,6,:],axis=-1)/RIG["shoulders"]
+
+
+def chest_size(body):
+    """Width, height and depth of the trunk shells relative to the mannequin."""
+    width = girth(body)
+    spine = body[...,5:7,:].mean(-2)-body[...,11:13,:].mean(-2)
+    return np.stack((width,np.linalg.norm(spine,axis=-1)/RIG["torso"],width),axis=-1)
+
+
+def head_size(body):
+    """Ear distance relative to the mannequin. Rigs without ears keep its head."""
+    span = np.linalg.norm(body[...,3,:]-body[...,4,:],axis=-1)
+    return np.where(span>1e-8,span/RIG["ears"],1.)
+
+
+def _planes(body):
+    """Unit normals and offsets of the chest planes at the performer's size."""
+    normals = NORMALS/np.maximum(1e-8,chest_size(body))[...,None,:]
+    norm = np.linalg.norm(normals,axis=-1)
+    return normals/norm[...,None],OFFSETS/norm
+
+
 def chest_frame(body):
     center = body[...,5:7,:].mean(-2)
     up = center-body[...,11:13,:].mean(-2)
@@ -53,14 +78,19 @@ def arm_torso_gap(body, side, elbow=None, wrist=None):
     if elbow.ndim>shoulder.ndim:
         center,shoulder = center[:,None],shoulder[:,None]
         axes = axes[:,None]
+    normals,offsets = _planes(body)
     def margin(p):
         local = (axes @ (p-center)[...,None])[...,0]
-        return local @ NORMALS.T - OFFSETS
+        if p.ndim==body.ndim:
+            return local @ normals.swapaxes(-1,-2) - offsets[...,None,:]
+        return (normals @ local[...,None])[...,0] - offsets
     upper,lower = RIG["armGuardRadii"]
     root = margin(shoulder)
     end = margin(elbow)
     tip = margin(wrist)
-    rim = RIG["shoulderRadius"]/RIG["upperArm"]
+    rim = np.minimum(1.,girth(body)*RIG["shoulderRadius"]/np.maximum(1e-8,np.linalg.norm(
+        body[...,sh+2,:]-body[...,sh,:],axis=-1)))
+    rim = rim[...,None] if elbow.ndim==body.ndim-1 else rim[...,None,None]
     start = root*(1-rim)+end*rim
     mid = (root+2*end)/3 - (upper[0]+2*upper[1])/3
     arm = np.minimum(np.minimum(start,mid),end-upper[1]).max(-1)
@@ -73,21 +103,23 @@ def forearm_tangent(body, elbow, wrist, clearance):
     """Choose the least restrictive wrist plane already clear at the elbow."""
     center,axes = chest_frame(body)
     radius,tip = RIG["armGuardRadii"][1]
-    normals = NORMALS @ axes
-    root = (elbow-center[:,None]) @ normals.transpose(0,2,1) - OFFSETS
-    end = (wrist-center[:,None]) @ normals.transpose(0,2,1) - OFFSETS
+    normals,offsets = _planes(body)
+    normals,offsets = normals @ axes,offsets[:,None]
+    root = (elbow-center[:,None]) @ normals.transpose(0,2,1) - offsets
+    end = (wrist-center[:,None]) @ normals.transpose(0,2,1) - offsets
     plane = np.where(root>=radius+clearance,end,-np.inf).argmax(-1)
     i,j = np.indices(plane.shape)
     return normals[i,plane], (tip+clearance-root[i,j,plane])[...,None]
 
 
-def chest_gaps(basis,points):
+def chest_gaps(body,basis,points):
     center,axes = basis
+    normals,offsets = _planes(body)
     # A single separating plane must clear both endpoints, hence every
     # interior point too. Its tighter endpoint receives the reaction.
-    margin = ((points-center)@axes.T)@NORMALS.T-(OFFSETS+CORD_RADIUS)
+    margin = ((points-center)@axes.T)@normals.T-(offsets+CORD_RADIUS)
     gaps = np.minimum(margin[:-1],margin[1:])
     j = np.arange(len(gaps))
     k = gaps.argmax(1)
     t = (margin[j,k]>margin[j+1,k]).astype(float)
-    return gaps[j,k],t,NORMALS[k]@axes
+    return gaps[j,k],t,normals[k]@axes

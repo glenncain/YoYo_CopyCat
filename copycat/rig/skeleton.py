@@ -1,13 +1,17 @@
 """Metric reconstruction in the shoulder-centred coordinate system."""
+from dataclasses import dataclass
+
 import numpy as np
 
 from copycat.motion import RIG
 from copycat.physics.torso import arm_torso_gap, chest_frame, forearm_tangent
 
-# Dimensions of the mannequin in web/scene.js, in metres.
-TORSO, HIPS = .493, .212
-THIGH, SHIN = .45, .44
+# Dimensions of the mannequin, in metres.
+TORSO, HIPS = RIG["torso"], RIG["hips"]
+THIGH, SHIN = RIG["thigh"], RIG["shin"]
+# Standing knees are not quite straight.
 ANKLE_Y = -1.405 + .053
+KNEE_SLACK = TORSO+THIGH+SHIN+ANKLE_Y
 ARM_SAMPLES = (.25,.5,.75)
 FLANK_ANGLES = np.linspace(-1.1,1.1,11)
 
@@ -32,29 +36,30 @@ def _track(xy, valid, rest):
                             for v in xy.T])
 
 
-def _face(body, xy, scores, shoulder_yaw):
+def _face(body, xy, scores, shoulder_yaw, size):
     # A rigid head. Use the ears for roll and the observed offset of the
     # nose in the ear frame to infer bounded yaw and pitch.
     ears = xy[:,3]-xy[:,4]
     ok = (scores[:,3:5].min(1)>.32) & (ears[:,0]>.055)
     axis = normalize(filtered(_track(ears,ok,[1.,0.]),3))
     up = np.column_stack((-axis[:,1],axis[:,0]))
-    center = filtered(_track(xy[:,3:5].mean(1),ok,[0.,.17]),3)
-    center = np.clip(center,[-.1,.13],[.1,.21])
+    center = filtered(_track(xy[:,3:5].mean(1),ok,[0.,.17*size]),3)
+    center = np.clip(center,[-.1,.13*size],[.1,.21*size])
     offset = filtered(_track(xy[:,0]-xy[:,3:5].mean(1),ok & (scores[:,0]>.32),
-                             [0.,-.028]),3)
-    yaw = np.arcsin(np.clip((axis*offset).sum(1)/.105,-.92,.92))
+                             [0.,-.028*size]),3)
+    yaw = np.arcsin(np.clip((axis*offset).sum(1)/(.105*size),-.92,.92))
     # Once the ear order reverses, the front-view arcsine has no
     # rear-facing solution. Follow the calibrated turn through profile.
     turn = np.clip((abs(shoulder_yaw)-np.pi/3)/(np.pi/6),0,1)
     yaw += turn*(shoulder_yaw-yaw)
-    pitch = np.clip(-((offset*up).sum(1)+.028)/.105,-.48,.9)
+    pitch = np.clip(-((offset*up).sum(1)+.028*size)/(.105*size),-.48,.9)
     x = np.c_[axis*np.cos(yaw[:,None]),-np.sin(yaw)]
     upright = np.c_[up,np.zeros(len(xy))]
     z = np.cross(x,upright)
     y = upright*np.cos(pitch[:,None])+z*np.sin(pitch[:,None])
     z = np.cross(x,y)
-    head = np.c_[center,.025+.04*np.sin(pitch)]
+    head = np.c_[center,size*(.025+.04*np.sin(pitch))]
+    x,y,z = size*x,size*y,size*z
     body[:,0] = head-.028*y+.105*z
     body[:,1] = head+.006*y+.078*z+.032*x
     body[:,2] = head+.006*y+.078*z-.032*x
@@ -62,17 +67,17 @@ def _face(body, xy, scores, shoulder_yaw):
     body[:,4] = head-.088*x
 
 
-def _legs(body, xy, scores, yaw):
+def _legs(body, xy, scores, yaw, figure):
     # Recordings often end at the knees. High detector confidence alone
     # cannot distinguish an ankle from the lower edge of the crop.
     hips = xy[:,11:13].mean(1)
     valid = (scores[:,11:13].min(1)>.32) & (hips[:,1]<-.25)
-    hips = filtered(_track(hips,valid,[0.,-TORSO]))
-    center = np.c_[normalize(hips)*TORSO,np.zeros(len(xy))]
+    hips = filtered(_track(hips,valid,[0.,-figure.torso]))
+    center = np.c_[normalize(hips)*figure.torso,np.zeros(len(xy))]
     # Hips lag a small torso twist, but must follow a full turn.
     turn = np.clip((abs(yaw)-np.pi/3)/(np.pi/3),0,1)
     angle = (.5+.5*turn)*yaw
-    half = np.c_[np.cos(angle),np.zeros(len(xy)),-np.sin(angle)]*(HIPS/2)
+    half = np.c_[np.cos(angle),np.zeros(len(xy)),-np.sin(angle)]*(figure.hips/2)
     for i,sign in enumerate((1,-1)):
         h,k,a = 11+i,13+i,15+i
         hip = center+sign*half
@@ -81,7 +86,7 @@ def _legs(body, xy, scores, yaw):
         knee = xy[:,k]-xy[:,h]
         shin = xy[:,a]-xy[:,k]
         visible = (valid & (scores[:,k]>.35) & (knee[:,1]<-.22))
-        shift = _track(knee,visible,[.045*sign,-THIGH])[:,0]
+        shift = _track(knee,visible,[.045*sign,-figure.thigh])[:,0]
         stance = np.clip(1.65*shift,-.15,.15)
         visibility = np.clip((-shin[:,1]-.22)/.15,0.,1.)
         visibility *= visible & (scores[:,a]>.35)
@@ -95,18 +100,18 @@ def _legs(body, xy, scores, yaw):
         # The standing pose fixes the ground height. If the inferred
         # stride is unreachable, reduce its width before solving the knee.
         # Extreme torso lean can put the ground beyond the leg's reach.
-        reach = THIGH+SHIN-.002
-        dy = np.maximum(ANKLE_Y-hip[:,1],-reach)
+        reach = figure.thigh+figure.shin-.002
+        dy = np.maximum(figure.ankle-hip[:,1],-reach)
         limit = np.sqrt(np.maximum(0.,reach**2-dy*dy))
         dx = np.clip(dx,-limit,limit)
         delta = np.c_[dx,dy,np.zeros(len(xy))]
         d = np.linalg.norm(delta,axis=1,keepdims=True)
-        along = (d*d+THIGH**2-SHIN**2)/(2*d)
+        along = (d*d+figure.thigh**2-figure.shin**2)/(2*d)
         knee = hip+along*delta/d
         # Bend perpendicular to the leg, even with the back to camera.
         forward = np.c_[np.sin(turn*angle),np.zeros(len(xy)),np.cos(turn*angle)]
         forward = normalize(forward-delta*(forward*delta).sum(1,keepdims=True)/(d*d))
-        knee += forward*np.sqrt(np.maximum(0.,THIGH**2-along**2))
+        knee += forward*np.sqrt(np.maximum(0.,figure.thigh**2-along**2))
         body[:,k] = knee
         body[:,a] = hip+delta
 
@@ -150,21 +155,71 @@ def lift_leg(body, side, keys):
     body[active,hip+2:hip+5:2] = leg[:,:1]+np.cumsum(direction*length,axis=1)
 
 
-def arm_scale(xy, scores, yaw):
-    """One shoulder and arm scale for the take, never a per-frame stretch.
+@dataclass(frozen=True)
+class Figure:
+    """Bone lengths of one performer, in metres at the scale of the take.
 
-    A calibrated ball can have a different image scale from the torso.
-    Require both short projected upper arms and a narrow shoulder girdle
-    before reducing the nominal reach. Keep a margin for foreshortening.
+    Constant for the whole take, never a per-frame stretch. The defaults are
+    the mannequin. A performer behind the string plane, or a smaller one,
+    projects shorter than that and would otherwise need bent elbows to fit.
     """
-    valid = (scores[:,5:9].min(1)>.45) & (np.cos(yaw)>.5)
-    if valid.sum()<12:
-        return 1.
-    upper = np.linalg.norm(xy[valid,5:7]-xy[valid,7:9],axis=2)
-    width = np.linalg.norm(xy[valid,5]-xy[valid,6],axis=1)/np.cos(yaw[valid])
-    evidence = max(np.percentile(upper,99)/RIG["upperArm"],
-                   np.percentile(width,90)/RIG["shoulders"])
-    return float(np.clip(evidence/.95,.90,1.))
+    shoulders: float = RIG["shoulders"]
+    upper: float = RIG["upperArm"]
+    forearm: float = RIG["forearm"]
+    torso: float = TORSO
+    hips: float = HIPS
+    thigh: float = THIGH
+    shin: float = SHIN
+    ears: float = RIG["ears"]
+
+    @property
+    def ankle(self):
+        return KNEE_SLACK-self.torso-self.thigh-self.shin
+
+
+def measure_figure(xy, scores, yaw):
+    """Read the proportions of the performer from the projected bones.
+
+    Projection only shortens a bone, so take a high percentile of each one.
+    An arm held towards the camera for the whole take gives no upper bound:
+    it stays in proportion to the shoulders. Hidden parts follow the torso.
+    """
+    seen = scores[:,:17]>.45
+    front = np.cos(yaw)>.5
+    trunk = xy[:,11:13].mean(1)-xy[:,5:7].mean(1)
+    valid = seen[:,[5,6,11,12]].all(1) & front & (trunk[:,1]<-.25)
+    # Walking towards the camera enlarges every bone together. Leaning or
+    # turning shortens only one of the two spans, so trust the longer.
+    near = np.ones(len(xy))
+    if valid.sum()>=12:
+        spans = np.c_[np.linalg.norm(xy[:,5]-xy[:,6],axis=1),np.linalg.norm(trunk,axis=1)]
+        near = filtered(_track((spans/np.median(spans[valid],axis=0)).max(1)[:,None],valid,[1.]),4)[:,0]
+    xy = xy/near[:,None,None]
+
+    def ratio(pairs, length, percentile):
+        spans = [np.linalg.norm(xy[ok,a]-xy[ok,b],axis=1)
+                 for a,b in pairs if (ok:=seen[:,a]&seen[:,b]&front).sum()>=12]
+        return max((np.percentile(v,percentile) for v in spans),default=0.)/length
+
+    def bounded(value):
+        return float(np.clip(value,.65,1.05))
+
+    girdle = ratio([(5,6)],RIG["shoulders"],90)
+    if not girdle:
+        return Figure()
+    girdle = bounded(girdle)
+    # Arms in play seldom lie flat in the image. Keep a margin for that.
+    upper = bounded(max(girdle,ratio([(5,7),(6,8)],RIG["upperArm"],98)/.97))
+    forearm = bounded(max(girdle,ratio([(7,9),(8,10)],RIG["forearm"],98)/.97))
+    torso = bounded(np.percentile(np.linalg.norm(trunk[valid],axis=1)/near[valid],75)/TORSO) if valid.sum()>=12 else girdle
+    hips = bounded(ratio([(11,12)],HIPS,75) or torso) if valid.sum()>=12 else girdle
+    thigh = bounded(ratio([(11,13),(12,14)],THIGH,75) or torso)
+    shin = ratio([(13,15),(14,16)],SHIN,75)
+    # Cropped feet are reported on the lower edge of the picture.
+    shin = bounded(shin) if shin>.7*thigh else thigh
+    ears = bounded(ratio([(3,4)],RIG["ears"],90) or girdle)
+    return Figure(girdle*RIG["shoulders"],upper*RIG["upperArm"],forearm*RIG["forearm"],
+                  torso*TORSO,hips*HIPS,thigh*THIGH,shin*SHIN,ears*RIG["ears"])
 
 
 def estimate_yaw(xy, scores):
@@ -191,7 +246,7 @@ def estimate_yaw(xy, scores):
     return filtered(yaw,8)
 
 
-def reconstruct_body(xy, scores, *, yaw=None, scale=1.):
+def reconstruct_body(xy, scores, *, yaw=None, figure=Figure()):
     """Lift shoulder-relative metric image points to the viewer's rig.
 
     With a calibrated yaw, solve_arm receives fingertip constraints later.
@@ -201,11 +256,11 @@ def reconstruct_body(xy, scores, *, yaw=None, scale=1.):
     xy = np.asarray(xy)[:,:17]
     scores = np.asarray(scores)
     if yaw is None:
-        return estimate_pose(xy,scores,{},scale=scale)[0]
-    return _torso(xy,scores,yaw,scale)
+        return estimate_pose(xy,scores,{},figure=figure)[0]
+    return _torso(xy,scores,yaw,figure)
 
 
-def _torso(xy,scores,yaw,scale):
+def _torso(xy,scores,yaw,figure):
     body = np.zeros((len(xy),17,3))
     # Calibrated turns can pass 360 degrees. Face and hip blending depend
     # on the current viewing angle, independent of earlier revolutions.
@@ -216,20 +271,20 @@ def _torso(xy,scores,yaw,scale):
     shoulders = shoulders*np.where(np.cos(yaw[:,None])<0,-1.,1.)
     valid = (scores[:,5:7].min(1)>.32) & (shoulders[:,0]>.055)
     axis = normalize(filtered(_track(shoulders,valid,[1.,0.])))
-    half = np.c_[axis*np.cos(yaw[:,None]),-np.sin(yaw)]*RIG['shoulders']*scale/2
+    half = np.c_[axis*np.cos(yaw[:,None]),-np.sin(yaw)]*figure.shoulders/2
     body[:,5],body[:,6] = half,-half
-    _face(body,xy,scores,yaw)
-    _legs(body,xy,scores,yaw)
+    _face(body,xy,scores,yaw,figure.ears/RIG["ears"])
+    _legs(body,xy,scores,yaw,figure)
     for el,sign in ((7,1),(8,-1)):
         elbow = _track(xy[:,el],scores[:,el]>.32,[sign*.26,-.23])
         body[:,el,:2] = filtered(elbow)
     return body
 
 
-def estimate_pose(xy,scores,hands,*,scale=1.):
+def estimate_pose(xy,scores,hands,*,figure=Figure()):
     """Lift both wrists and fit the observed hands before attaching the cord."""
     yaw = estimate_yaw(xy,scores)
-    body = _torso(xy,scores,yaw,scale)
+    body = _torso(xy,scores,yaw,figure)
     solved = {}
     for i,side in enumerate(("L","R")):
         el,wr = 7+i,9+i
@@ -238,12 +293,12 @@ def estimate_pose(xy,scores,hands,*,scale=1.):
         wrist = _track(xy[:,wr],scores[:,wr]>.32,[sign*.16,-.17])
         upper = np.sum((elbow-shoulder[:,:2])**2,axis=1)
         lower = np.sum((wrist-elbow)**2,axis=1)
-        depth = (np.sqrt(np.maximum(.095**2,(RIG['upperArm']*scale)**2-upper))+
-                 np.sqrt(np.maximum(.085**2,(RIG['forearm']*scale)**2-lower)))
+        depth = (np.sqrt(np.maximum(.095**2,figure.upper**2-upper))+
+                 np.sqrt(np.maximum(.085**2,figure.forearm**2-lower)))
         z = shoulder[:,2]+np.cos(yaw)*np.clip(depth,.235,.46)
         target = np.c_[wrist,filtered(z,4)]
         hand = hands[side] if side in hands else np.zeros((len(xy),1,3))
-        solved[side] = solve_arm(body,hand,0,target,side,scale=scale)
+        solved[side] = solve_arm(body,hand,0,target,side,figure=figure)
     return body,solved
 
 
@@ -316,7 +371,7 @@ def palm_axis(hand):
     return normalize(hand[:,[5,9,13,17]].mean(1)-hand[:,0])
 
 
-def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
+def solve_arm(body, hand, index, target, side, elbow_marks=None, *, figure=Figure()):
     """Meet the fingertip target with a rigid hand and a two-link arm.
 
     The elbow lies on a circle. Minimize projection error and frame-to-frame
@@ -324,7 +379,7 @@ def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
     """
     sh,el,wr = (5,7,9) if side=="L" else (6,8,10)
     shoulder = body[:,sh]
-    a,b = RIG["upperArm"]*scale,RIG["forearm"]*scale
+    a,b = figure.upper,figure.forearm
     near,far = max(.14,abs(a-b)+.001),a+b-.001
     down = normalize(body[:,11]+body[:,12])
     across = normalize(body[:,5]-body[:,6])

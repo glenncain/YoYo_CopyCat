@@ -8,7 +8,7 @@ from copycat.physics.collision import finger_midpoints
 from copycat.physics.torso import arm_torso_gap
 from copycat.motion import RIG
 from copycat.rig.skeleton import (ANKLE_Y, HIPS, SHIN, THIGH, TORSO, normalize,
-                                  arm_scale, lift_leg, palm_axis, reconstruct_body, solve_arm)
+                                  Figure, lift_leg, measure_figure, palm_axis, reconstruct_body, solve_arm)
 
 
 class Skeleton(unittest.TestCase):
@@ -80,11 +80,45 @@ class Skeleton(unittest.TestCase):
         yaw = np.deg2rad(np.linspace(-135,135,len(self.xy)))
         front = np.zeros(len(self.xy))
         reference = reconstruct_body(self.xy,self.scores,yaw=yaw)
-        scale = arm_scale(self.xy,self.scores,front)
+        figure = measure_figure(self.xy,self.scores,front)
         for turn in (-2*np.pi,2*np.pi,4*np.pi):
             result = reconstruct_body(self.xy,self.scores,yaw=yaw+turn)
             np.testing.assert_allclose(result,reference,atol=1e-10)
-            self.assertAlmostEqual(arm_scale(self.xy,self.scores,front+turn),scale)
+            self.assertEqual(measure_figure(self.xy,self.scores,front+turn),figure)
+
+    def test_proportions_follow_the_performer_not_the_mannequin(self):
+        true = Figure(.28,.24,.21,.43,.155,.33,.29,.13)
+        n = 60
+        front = np.zeros(n)
+        scores = np.ones((n,133))
+        xy = np.zeros((n,133,2))
+        swing = np.linspace(0,np.pi,n)
+        for i,sign in enumerate((1,-1)):
+            xy[:,3+i] = [sign*true.ears/2,.15]
+            xy[:,5+i] = [sign*true.shoulders/2,0]
+            xy[:,7+i] = xy[:,5+i]+true.upper*np.c_[sign*np.sin(swing/2),-np.cos(swing/2)]
+            xy[:,9+i] = xy[:,7+i]+true.forearm*np.c_[-sign*np.sin(swing),np.cos(swing)]
+            xy[:,11+i] = [sign*true.hips/2,-true.torso]
+            xy[:,13+i] = xy[:,11+i]-[0,true.thigh]
+            xy[:,15+i] = xy[:,13+i]-[0,true.shin]
+        def check(figure):
+            for name,value in vars(true).items():
+                self.assertAlmostEqual(getattr(figure,name),value,delta=.012,msg=name)
+        check(measure_figure(xy,scores,front))
+        # A step towards the camera at the end must not enlarge the bones.
+        closer = xy*np.interp(np.arange(n),[40,59],[1.,1.35])[:,None,None]
+        check(measure_figure(closer,scores,front))
+        # Feet below the picture are reported on its edge. Keep a full shin.
+        cropped = xy.copy()
+        cropped[:,15:17,1] = cropped[:,13:15,1]-.1
+        figure = measure_figure(cropped,scores,front)
+        self.assertAlmostEqual(figure.shin/SHIN,figure.thigh/THIGH)
+        body = reconstruct_body(xy,scores,yaw=front,figure=true)
+        np.testing.assert_allclose(np.linalg.norm(body[:,5]-body[:,6],axis=1),true.shoulders)
+        np.testing.assert_allclose(body[:,13:15,:2],xy[:,13:15],atol=.03)
+        np.testing.assert_allclose(body[:,15:17,1],true.ankle)
+        np.testing.assert_allclose(np.linalg.norm(body[:,3]-body[:,4],axis=1),true.ears)
+        self.assertEqual(measure_figure(xy,np.zeros_like(scores),front),Figure())
 
     def test_missing_joints_do_not_collapse_or_flip(self):
         ref = reconstruct_body(self.xy,self.scores)

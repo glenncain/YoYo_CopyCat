@@ -12,8 +12,8 @@ class HandLowerContact(unittest.TestCase):
     def setUp(self):
         self.body = np.zeros((17,3))
         self.body[5:7,0] = [.2,-.2]
-        self.body[11:17:2] = [[.11,-.5,0],[.11,-.94,0],[.11,-1.38,0]]
-        self.body[12:17:2] = [[-.11,-.5,0],[-.11,-.94,0],[-.11,-1.38,0]]
+        self.body[11:17:2] = [[.11,-.5,0],[.11,-.5-RIG["thigh"],0],[.11,-.5-RIG["thigh"]-RIG["shin"],0]]
+        self.body[12:17:2] = [[-.11,-.5,0],[-.11,-.5-RIG["thigh"],0],[-.11,-.5-RIG["thigh"]-RIG["shin"],0]]
         self.shell = RIG["handShell"]
         self.margin = .025
         self.wrist = np.array([.11,-.59,RIG["thighRadii"][0]+self.margin])

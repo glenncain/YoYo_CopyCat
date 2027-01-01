@@ -8,7 +8,7 @@ import numpy as np
 
 from copycat.motion import DIVISIONS, ROOT, Failures, FrameError
 from copycat.rig.hand import hand_pose, separate_wrapped_hands
-from copycat.rig.skeleton import arm_scale, filtered, lift_leg, normalize, reconstruct_body, solve_arm
+from copycat.rig.skeleton import measure_figure, filtered, lift_leg, normalize, reconstruct_body, solve_arm
 from copycat.analysis.calibration_spec import SLEEVES
 from copycat.analysis.project import resolve, sources
 from copycat.physics.cord import anchor, constrain, interlock
@@ -194,8 +194,8 @@ def pose_cords(points, scores, times, spec):
     yaw = np.radians(yaw)
     xy = (points-origin[:,None])*[1,-1]/scale
     scores = np.asarray(scores)
-    reach = arm_scale(xy,scores,yaw)
-    body = reconstruct_body(xy,scores,yaw=yaw,scale=reach)
+    figure = measure_figure(xy,scores,yaw)
+    body = reconstruct_body(xy,scores,yaw=yaw,figure=figure)
     for side, lift in spec.get("legLifts", {}).items():
         lift_leg(body, side, lift["keys"])
     grips = interpolate(spec["grips"], indices)
@@ -222,7 +222,7 @@ def pose_cords(points, scores, times, spec):
         if key in spec.get("elbows",{}):
             marks = interpolate(spec["elbows"][key],indices)
             elbow_marks = project(marks[:,:2]),marks[:,2:]
-        hands[key] = solve_arm(body,hand,index,target,key,elbow_marks,scale=reach)
+        hands[key] = solve_arm(body,hand,index,target,key,elbow_marks,figure=figure)
     if paired:
         for rope,track in zip(spec.ropes,spec.tracks,strict=True):
             lead = rope.routes[0][0][0]

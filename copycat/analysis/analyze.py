@@ -6,7 +6,7 @@ from copycat.analysis.freehand import Collector, follow
 from copycat.analysis.sampling import SamplingPlan, frame_range, new_exposure, open_video
 from copycat.physics.collision import ball_radius, separate
 from copycat.rig.hand import hand_pose
-from copycat.rig.skeleton import estimate_pose, filtered
+from copycat.rig.skeleton import estimate_pose, estimate_yaw, filtered, measure_figure
 from copycat.physics.cord import constrain
 from copycat.physics.length import path_length, validate_options
 from functools import lru_cache
@@ -444,7 +444,8 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
     for key,side,base in (("L",-1,91),("R",1,112)):
         confidence = scores[:,base:base+21]
         local_hands[key] = hand_pose(projected_pose[:,base:base+21],side,confidence)
-    bodies,solved = estimate_pose(projected_pose,scores,local_hands)
+    bodies,solved = estimate_pose(projected_pose,scores,local_hands,
+                                 figure=measure_figure(projected_pose,scores,estimate_yaw(projected_pose,scores)))
     if freehand:
         counter,certainty = tracks_[1]
         hand = solved[throw][:,10]

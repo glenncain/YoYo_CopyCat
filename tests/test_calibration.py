@@ -376,8 +376,10 @@ class RecordedMotion(unittest.TestCase):
         for i,a in enumerate(self.poses):
             for j,k,length in [(5,6,"shoulders"),(5,7,"upperArm"),(6,8,"upperArm"),
                                (7,9,"forearm"),(8,10,"forearm")]:
-                self.assertAlmostEqual(np.linalg.norm(a["body"][j]-a["body"][k]),
-                                       RIG[length],delta=.00002)
+                # One set of bones for the whole take, near the mannequin's.
+                bone = np.linalg.norm(self.poses[0]["body"][j]-self.poses[0]["body"][k])
+                self.assertTrue(.65<=bone/RIG[length]<=1.0501)
+                self.assertAlmostEqual(np.linalg.norm(a["body"][j]-a["body"][k]),bone,delta=.00002)
             b = self.poses[min(i+1,len(self.poses)-1)]
             for u in np.arange(8)/8:
                 pose = {k:x*(1-u)+b[k]*u for k,x in a.items()}

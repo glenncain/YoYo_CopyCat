@@ -1,6 +1,7 @@
 """Contact guards for the parametric rig. Shoulder midpoint is the origin."""
 import numpy as np
 from copycat.motion import CATALOG, DIVISIONS, RIG, Failures, FrameError, ball_profile
+from copycat.physics.torso import head_size
 from copycat.rig.skeleton import filtered
 
 
@@ -119,7 +120,7 @@ def head_depth(body, centers, radius):
     """
     head = body[:,3:5].mean(1)
     xy = centers[:,:2]-head[:,:2]
-    bound = swept_depth_gap(xy, RIG["headRadius"]+radius+.004)
+    bound = swept_depth_gap(xy, head_size(body).max()*RIG["headRadius"]+radius+.004)
     return np.where(bound>0,head[:,2]+bound,-np.inf)
 
 
@@ -202,7 +203,7 @@ def _turn_depth(frames,body,points,radius,index,facing):
 
 def separate(frames,division):
     body = np.array([f["body"] for f in frames])
-    facing = (body[:,5,0]-body[:,6,0])/RIG["shoulders"]
+    facing = (body[:,5,0]-body[:,6,0])/np.linalg.norm(body[:,5]-body[:,6],axis=1)
 
     def apply(points, radius, index=None):
         if (facing<0).any():

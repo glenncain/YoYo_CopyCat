@@ -182,7 +182,7 @@ function makeBody(root,lettering) {
   print.receiveShadow=true
   chest.add(print)
   const segments=[]
-  function limb(from,to,r1,r2,mat=white) {
+  function limb(from,to,r1,r2,mat=white,rest=0) {
     const g=new T.Group()
     root.add(g)
     const shell=rig.limbShell
@@ -193,7 +193,9 @@ function makeBody(root,lettering) {
     const base=oval(root,joint,Array(3).fill(r1*shell.jointScale))
     segments.push(body=>{
       base.position.copy(body[from])
-      between(g,body[from],body[to],1)
+      const size=rest?body[from].distanceTo(body[to])/rest:1
+      base.scale.setScalar(size*r1*shell.jointScale)
+      between(g,body[from],body[to],size)
     })
   }
   for(let i=0;i<2;i++) {
@@ -204,17 +206,18 @@ function makeBody(root,lettering) {
     oval(shoulder,rim,[.012,.043,.043],[sign*.07,0,0])
     oval(shoulder,white,[.012,.035,.035],[sign*.074,0,0])
     const clavicle=mesh(root,sphere,white)
-    segments.push((body,across)=>{
+    segments.push((body,across,size)=>{
+      shoulder.scale.setScalar(size)
       shoulder.position.copy(body[5+i])
       shoulder.quaternion.setFromUnitVectors(lateral,across)
-      const collar=vec(rig.collar).setX(sign*rig.collar[0]).applyQuaternion(chest.quaternion).add(chest.position)
-      between(clavicle,collar,shoulder.position,rig.clavicleRadius)
+      const collar=vec(rig.collar).setX(sign*rig.collar[0]).multiply(chest.scale).applyQuaternion(chest.quaternion).add(chest.position)
+      between(clavicle,collar,shoulder.position,size*rig.clavicleRadius)
       clavicle.scale.y*=.63
     })
     limb(5+i,7+i,.061,.045)
     limb(7+i,9+i,...rig.forearmRadii,porcelain)
-    limb(11+i,13+i,...rig.thighRadii)
-    limb(13+i,15+i,...rig.shinRadii)
+    limb(11+i,13+i,...rig.thighRadii,white,rig.thigh)
+    limb(13+i,15+i,...rig.shinRadii,white,rig.shin)
     const shoe=oval(root,joint,rig.shoeRadii)
     segments.push(body=>{
       shoe.quaternion.copy(pelvis.quaternion)
@@ -226,6 +229,9 @@ function makeBody(root,lettering) {
     chest.position.lerpVectors(body[5],body[6],.5)
     const across=body[5].clone().sub(body[6]).normalize()
     pelvis.position.lerpVectors(body[11],body[12],.5)
+    const size=body[5].distanceTo(body[6])/rig.shoulders
+    chest.scale.set(size,chest.position.distanceTo(pelvis.position)/rig.torso,size)
+    pelvis.scale.fromArray(rig.pelvisRadii).multiplyScalar(body[11].distanceTo(body[12])/rig.hips)
     pelvis.quaternion.setFromUnitVectors(lateral,body[11].clone().sub(body[12]).normalize())
     // Independent shoulder elevation should not rotate the pelvis off the legs.
     const torsoUp=chest.position.clone().sub(pelvis.position).normalize()
@@ -235,6 +241,7 @@ function makeBody(root,lettering) {
         torsoUp.clone().cross(front),torsoUp,front))
     }
     head.position.lerpVectors(body[3],body[4],.5)
+    head.scale.setScalar(body[3].distanceTo(body[4])/rig.ears||1)
     const headX=body[3].clone().sub(body[4]).normalize()
     // The fitted eyes are 6 mm above the ears, the nose 28 mm below.
     // Their weighted mean gives the head's forward axis without ball tracking.
@@ -252,10 +259,10 @@ function makeBody(root,lettering) {
       head.rotateX(.27)
       eyes.copy(head.position)
     }
-    between(neck,chest.position,head.position,manifest.rig.neckRadius)
+    between(neck,chest.position,head.position,head.scale.x*rig.neckRadius)
     neck.scale.y*=.64
     neck.scale.z*=.9
-    segments.forEach(update=>update(body,across))
+    segments.forEach(update=>update(body,across,size))
   }
   return {pose,head,eyes}
 }
@@ -428,7 +435,6 @@ export function studio(container,models,{panorama=false}={}){
   scene.add(key,back,new T.HemisphereLight(0xebf4ff,0x899db3,.38))
 
   const grid=new T.GridHelper(16,80,0x97acc7,0xacbfd6)
-  grid.position.y=-1.405
   grid.material.transparent=true; grid.material.opacity=.32
   scene.fog=new T.FogExp2(0xeff4f9,.11)
   if(panorama){
@@ -655,6 +661,8 @@ export function studio(container,models,{panorama=false}={}){
       const {profile,count}=division
       balls.clear()
       balls.add(...pool[profile].slice(0,count))
+      // The floor follows the leg length of this performer.
+      grid.position.y=data.frames.reduce((y,{body})=>Math.min(y,body[15][1],body[16][1]),0)-manifest.rig.shoeRadii[1]
       show(t)
       if(!panorama)view()
     }
