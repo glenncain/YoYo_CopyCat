@@ -15,13 +15,13 @@ import cv2
 import numpy as np
 
 from copycat.analysis.calibration import lookup
-from copycat.analysis.project import resolve, sources
+from copycat.analysis.lines import BANK, HALF, length, shift
+from copycat.analysis.project import resolve, sources, visit_ids
+from copycat.analysis.rope import SHOWN, follow_video, names
 from copycat.analysis.sampling import frame_range, open_video
 from copycat.checks.linecheck import distances, path_pins, project_points
 from copycat.physics.cord import anchor
 
-ANGLES = 24
-HALF = 14           # half length of the line filter, pixels
 SIDE = 4.5          # where the surroundings of a line are measured
 STEP = 4            # spacing of the samples along a strand
 REACH = 36          # how far the string may lie from the solved strand
@@ -55,24 +55,13 @@ class Piece:
     miss: float             # how far it points past the supports of the strand, metres
 
 
-def length(points):
-    return float(np.linalg.norm(np.diff(points,axis=0),axis=1).sum())
-
-
-def _bank():
-    y,x = np.mgrid[-HALF:HALF+1,-HALF:HALF+1].astype("float32")
-    for angle in np.arange(ANGLES)*np.pi/ANGLES:
-        s,n = x*np.cos(angle)+y*np.sin(angle), y*np.cos(angle)-x*np.sin(angle)
-        kernel = np.exp(-.5*(2*s/HALF)**2-.5*(n/.9)**2)
-        yield angle,kernel/kernel.sum()
-
-
-BANK = list(_bank())
-
-
-def _shift(image, x, y):
-    return cv2.warpAffine(image,np.float32([[1,0,x],[0,1,y]]),image.shape[1::-1],
-                          flags=cv2.INTER_NEAREST,borderMode=cv2.BORDER_REPLICATE)
+@dataclass
+class Course:
+    """A whole strand from one support to the next, as the string was followed."""
+    points: np.ndarray
+    span: int
+    seen: bool              # the picture shows it, otherwise it follows from weight and momentum
+    cord: int = 0
 
 
 def respond(image):
@@ -84,7 +73,7 @@ def respond(image):
     for a,kernel in BANK:
         line = cv2.filter2D(root,cv2.CV_32F,kernel)
         dx,dy = round(-SIDE*np.sin(a)),round(SIDE*np.cos(a))
-        one,two = _shift(line,dx,dy),_shift(line,-dx,-dy)
+        one,two = shift(line,dx,dy),shift(line,-dx,-dy)
         value = np.maximum((line-np.maximum(one,two)).max(2),(np.minimum(one,two)-line).max(2))
         better = value > best
         best[better] = value[better]
@@ -294,15 +283,35 @@ def trace_video(file, frames, spec, lo, hi):
     return select(found)
 
 
+def _shown(points):
+    """The longest stretch inside the picture."""
+    inside = np.flatnonzero(((points >= 0)&(points <= 1280)).all(1))
+    return points[max(np.split(inside,np.flatnonzero(np.diff(inside) > 1)+1),key=len)]
+
+
+def courses(story, frames):
+    """Strands of a followed string, where its supports agree with the replay."""
+    return {i:[Course(p := _shown(s.points if s.shown is None else s.shown),j,s.seen >= SHOWN and length(p) >= LEAST)
+               for j,s in enumerate(guess.strands)]
+            if names(guess.supports) == tuple(path_pins(frames[i]["strings"][0]).values()) else []
+            for i,guess in story.items()}
+
+
 def trace_project(file, folder, division, base, *, hypothesis=None, frames=None, redraw=False):
     """Trace the string along an earlier replay. Returns a new set of project layers and the counts."""
     spec = lookup(file,division,folder,hypothesis=hypothesis)
     if base.division != division or len(base.frames) != len(spec.axes):
         raise ValueError("描线用的回放与标定的组别或帧数不一致")
     lo,hi = frame_range(frames,len(spec.axes))
-    files,summary = add_lines(sources(folder),
-                              trace_video(file,[f.model_dump() for f in base.frames],spec,lo,hi),
-                              redraw=redraw)
+    files,whole = sources(folder),{}
+    solved = [f.model_dump() for f in base.frames]
+    if division == "5A":
+        data,_ = resolve(files,hypothesis)
+        whole = dict(visits=visit_ids(data["tracks"][0]["routes"],len(solved)),case=spec.provenance["hypothesis"])
+        found = courses(follow_video(file,solved,spec,lo,hi),solved)
+    else:
+        found = trace_video(file,solved,spec,lo,hi)
+    files,summary = add_lines(files,found,redraw=redraw,**whole)
     resolve(files,hypothesis)
     return files,summary
 
@@ -317,25 +326,33 @@ def _covered(line, lines):
     return np.percentile(distances(dense,lines),80) <= ROUGH
 
 
-def add_lines(files, found, *, redraw=False):
+def _replaced(line, strands):
+    """Whether a followed strand shows the string that a drawn line stands for."""
+    a = np.asarray(line,float)
+    inside = [s for s in strands if len(s.points) > 1]
+    return bool(inside) and min(inside,key=lambda s:distances(a,[s.points]).mean()).seen
+
+
+def add_lines(files, found, *, redraw=False, visits=None, case=None):
     """Write traced pieces into the layers of a calibration project.
 
     Drawn lines stay. Complete exposures, exposures without visible string and
     paired sections were judged by eye, so they are left alone as well. Lines
     from an earlier run are replaced. With `redraw`, a drawn line that no rule
-    names gives way to traced lines along the same string.
+    names gives way to traced lines along the same string. Whole strands are
+    bound to their supports: `visits` lists the support ids of each exposure in `case`.
     """
     table,source,rules = (json.loads(files[k]) for k in ("observations","hypotheses","constraints"))
     def stale(row):
         return row["frame"] in found and row["line"].startswith(PREFIX)
     if "lines" in rules:
         rules["lines"] = [rule for rule in rules["lines"] if not stale(rule)]
-    for case in source["cases"].values():
-        if "assignments" in case:
-            case["assignments"] = [row for row in case["assignments"] if not stale(row)]
+    for each in source["cases"].values():
+        if "assignments" in each:
+            each["assignments"] = [row for row in each["assignments"] if not stale(row)]
     named = {(rule["frame"],rule["line"]) for rule in rules.get("lines",[])}
-    named |= {(rule["frame"],rule["line"]) for case in source["cases"].values()
-              for rule in case.get("assignments",[])}
+    named |= {(rule["frame"],rule["line"]) for each in source["cases"].values()
+              for rule in each.get("assignments",[])}
     lines = frames = redrawn = 0
     for row in table["observations"]:
         i = row["frame"]
@@ -345,19 +362,29 @@ def add_lines(files, found, *, redraw=False):
         drawn = {name:line for name,line in row["lines"].items() if not name.startswith(PREFIX)}
         if redraw and found[i]:
             traced = [p.points for p in found[i]]
-            rough = [name for name,line in drawn.items() if (i,name) not in named and _covered(line,traced)]
+            rough = [name for name,line in drawn.items() if (i,name) not in named
+                     and (_replaced(line,found[i]) if visits else _covered(line,traced))]
             drawn = {name:line for name,line in drawn.items() if name not in rough}
             redrawn += len(rough)
-        fresh = [p for p in found[i]
-                 if not drawn or np.median(distances(p.points,list(drawn.values()))) > SAME]
+        if visits:
+            fresh = [p for p in found[i] if p.seen]
+        else:
+            fresh = [p for p in found[i]
+                     if not drawn or np.median(distances(p.points,list(drawn.values()))) > SAME]
         row["lines"] = drawn | {f"{PREFIX}{n}":_simple(p.points) for n,p in enumerate(fresh)}
         if fresh:
             row["status"] = "partial"
+        elif not drawn and row["status"] == "partial":
+            row["status"] = "uncertain"
         lines += len(fresh)
         frames += bool(fresh)
-        if len(source["tracks"]) > 1:
-            for case in source["cases"].values():
-                case.setdefault("assignments",[]).extend(
+        if visits:
+            source["cases"][case].setdefault("assignments",[]).extend(
+                dict(cord=p.cord,frame=i,line=f"{PREFIX}{n}",between=visits[i][p.span:p.span+2],
+                     evidence="自动描线，沿整绳追踪得到") for n,p in enumerate(fresh))
+        elif len(source["tracks"]) > 1:
+            for each in source["cases"].values():
+                each.setdefault("assignments",[]).extend(
                     dict(cord=p.cord,frame=i,line=f"{PREFIX}{n}",evidence="自动描线，沿已解出的该绳附近找到")
                     for n,p in enumerate(fresh))
     def pack(data):

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import multiprocessing
 import sys
 import tempfile
 from copycat import runtime
@@ -317,6 +318,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # Helper processes of the packaged app start here as well.
+    multiprocessing.freeze_support()
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     main()

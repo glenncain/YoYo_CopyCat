@@ -123,14 +123,19 @@ def _samples(data, key, observed, estimates):
     data[key] = track
 
 
-def _spans(data, count, rules, name, cases):
-    # Resolve each span on the final edited route, preserving repeated visits.
-    segments = timelines(data["routes"], 0, count-1)
+def visit_ids(routes, count):
+    """Ids of the supports in every frame, in the order of the spans between them."""
     pins = [None]*count
-    for segment in segments:
+    for segment in timelines(routes, 0, count-1):
         ids = [v["id"] for v in segment["visits"] if visit_ref(v["ref"]) != "arm"]
         for i in range(segment["start"], segment["end"]+1):
             pins[i] = ids
+    return pins
+
+
+def _spans(data, count, rules, name, cases):
+    # Resolve each span on the final edited route, preserving repeated visits.
+    pins = visit_ids(data["routes"], count)
 
     def span(i, pair):
         ids = pins[i] or []

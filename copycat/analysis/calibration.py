@@ -11,15 +11,18 @@ from copycat.rig.hand import hand_pose, separate_wrapped_hands
 from copycat.rig.skeleton import measure_figure, filtered, lift_leg, normalize, reconstruct_body, solve_arm
 from copycat.analysis.calibration_spec import SLEEVES
 from copycat.analysis.project import resolve, sources
-from copycat.physics.cord import anchor, constrain, interlock
+from copycat.physics.cord import anchor, arc, constrain, interlock
 from copycat.physics.armcord import elbow_arc, nape_arc, sleeve_arc, thigh_arc
 from copycat.physics.torso import chest_frame
 from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
-from copycat.checks.linecheck import enforce
+from copycat.checks.linecheck import enforce, path_pins
 
 
 # Frames per section, and shared by neighbours, when listing bad exposures.
 SCAN, OVERLAP = 48, 6
+# A followed curve starts and ends this near its supports, metres. It gets a sample
+# every CURVE_STEP metres, as long as the whole string stays below CURVE_NODES samples.
+CURVE_REACH,CURVE_STEP,CURVE_NODES = .09,.035,44
 
 
 def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, cord_lengths=None):
@@ -152,6 +155,48 @@ def release_guides(frame,route,index=0):
             path[j] = tuple((.92*points[j]+.04*(left+right)).round(5))
 
 
+def seen_curves(frame, plan, i, scale):
+    """Lay a loose strand that was followed in the picture along its curve, in even steps.
+
+    Otherwise all its samples start on the chord, and only a few are left to
+    form the loop. Returns the path unchanged where the curve does not reach
+    both supports.
+    """
+    k = plan.index
+    marks = plan.fit_observations[i]
+    path = frame["strings"][k]
+    pins = list(path_pins(path))
+    center,ball = np.array(frame["balls"][k][:2]),np.asarray(plan["ball"][i][:2])
+    curves = {}
+    for line,hint in zip(marks["lines"],marks.get("lineHints",[])):
+        n = hint.get("span",-1)
+        if not 0 <= n < len(pins)-1 or pins[n+1] != pins[n]+1:
+            continue
+        a,b = (anchor(frame,path[pins[j]])[:2] for j in (n,n+1))
+        curve = (np.asarray(line)-ball)/[scale,-scale]+center
+        size = arc(np.c_[curve,np.zeros(len(curve))])[-1]
+        reach = max(np.linalg.norm(curve[0]-a),np.linalg.norm(curve[-1]-b))
+        if reach < CURVE_REACH and size > 1.12*np.linalg.norm(b-a)+.02:
+            curves[n] = a,b,curve,size
+    if not curves:
+        return
+    chords = sum(np.linalg.norm(np.subtract(anchor(frame,q),anchor(frame,p))) for p,q in zip(path,path[1:]))
+    extra = sum(size-np.linalg.norm(b-a) for a,b,_,size in curves.values())
+    # Perspective can show a loop longer than it is. It has to fit the string.
+    share = min(1.,(.98*plan.budgets[i]-chords)/extra)
+    if share <= 0:
+        return
+    steps = max(CURVE_STEP,sum(size for *_,size in curves.values())/(CURVE_NODES-len(path)))
+    for n in sorted(curves,reverse=True):
+        a,b,curve,size = curves[n]
+        u = np.linspace(0,1,max(3,int(size/steps)+1))
+        s = arc(np.c_[curve,np.zeros(len(curve))])
+        points = np.stack([np.interp(u*s[-1],s,axis) for axis in curve.T],1)
+        chord = a+u[:,None]*(b-a)
+        points = chord+share*(points+(1-u)[:,None]*(a-points[0])+u[:,None]*(b-points[-1])-chord)
+        path[pins[n]+1:pins[n]+1] = [[*p,0.] for p in points[1:-1].round(6).tolist()]
+
+
 def projected_depth(f, index=0):
     """Free loops are measured in the image only. Interpolate depth along
     their projected arc between supports, never extrapolate towards camera."""
@@ -278,15 +323,15 @@ def expand_routes(body, spec, project):
             if k in wraps:
                 wrap = wraps[k]
                 if k in lifts:
-                    arc = nape_arc(body[i],wrap["entry"],lifts[k][i])
+                    turn = nape_arc(body[i],wrap["entry"],lifts[k][i])
                 elif k in wrists:
-                    arc = sleeve_arc(body[i].round(5),wrap["side"],*wrists[k][i],limb=wrap["type"])
+                    turn = sleeve_arc(body[i].round(5),wrap["side"],*wrists[k][i],limb=wrap["type"])
                 elif wrap["type"] == "thigh":
-                    arc = thigh_arc(body[i],wrap["side"],wrap["entry"],wrap["along"])
+                    turn = thigh_arc(body[i],wrap["side"],wrap["entry"],wrap["along"])
                 else:
-                    arc = elbow_arc(body[i],wrap["side"],wrap["entry"])
-                path.extend(ArmAnchor(p) for p in arc.round(7 if k in wrists else 6))
-                route.extend([k]*len(arc))
+                    turn = elbow_arc(body[i],wrap["side"],wrap["entry"])
+                path.extend(ArmAnchor(p) for p in turn.round(7 if k in wrists else 6))
+                route.extend([k]*len(turn))
             else:
                 path.append(guides[k][i].tolist() if k in guides else k)
                 route.append(k)
@@ -323,6 +368,8 @@ def lay_cords(body, hands, times, spec, project, positions, weights=None):
                     path[j] = (*path[j][:2],f["balls"][k][2]+offsets[node]/1000)
             release_guides(f,route,k)
             round_loops(f,route,rope["curves"],k)
+            if i not in rope.traced and i not in rope.transfers and i not in rope.returns:
+                seen_curves(f,rope,i,spec["pixelsPerMeter"])
             projected_depth(f,k)
         for event in rope["armTransfers"]:
             arm_transfer(frames,rope["hand"],**event)

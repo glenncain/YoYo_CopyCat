@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from copycat.analysis import trace
-from copycat.analysis.trace import Piece, add_lines, length, respond, select, trace_frame
+from copycat.analysis.trace import Course, Piece, add_lines, length, respond, select, trace_frame
 from copycat.checks.linecheck import distances
 from copycat.motion import MotionFile, motion_json
 from motion_fixtures import opening_motion
@@ -145,6 +145,25 @@ class Writing(unittest.TestCase):
         self.assertEqual(list(rows[1]["lines"]),["far","named","auto-0"])
         self.assertEqual(list(rows[0]["lines"]),list(drawn))
         self.assertEqual(summary["redrawn"],1)
+
+    def test_whole_strands_are_bound_to_their_supports(self):
+        drawn = dict(chord=row(y=104.).tolist(),hidden=row(y=200.).tolist())
+        found = {1:[Course(row(y=100.),0,True),Course(row(y=205.),1,False),
+                    Course(np.empty((0,2)),1,False)],2:[]}
+        files,summary = add_lines(self.files("partial",drawn),found,redraw=True,
+                                  visits=[["start","v1","end"]]*3,case="main")
+        rows = json.loads(files["observations"])["observations"]
+        # The strand that shows replaces the line drawn along it. A hidden one leaves its line alone.
+        self.assertEqual(list(rows[1]["lines"]),["hidden","auto-0"])
+        self.assertEqual(list(rows[2]["lines"]),list(drawn))
+        cases = json.loads(files["hypotheses"])["cases"]
+        rule, = cases["main"]["assignments"]
+        self.assertEqual((rule["frame"],rule["line"],rule["between"]),(1,"auto-0",["start","v1"]))
+        self.assertNotIn("assignments",cases["other"])
+        # A later run that sees nothing takes its lines back.
+        files,_ = add_lines(files,{1:[]},visits=[["start","v1","end"]]*3,case="main")
+        self.assertEqual(list(json.loads(files["observations"])["observations"][1]["lines"]),["hidden"])
+        self.assertEqual(json.loads(files["hypotheses"])["cases"]["main"]["assignments"],[])
 
     def test_judged_exposures_are_left_alone(self):
         for files in (self.files("visible"),self.files("not_visible"),self.files(paired=[[0,2]])):

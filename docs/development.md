@@ -27,7 +27,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace`、`lines`、`rope` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface`、`tension`、`forces`、`drape` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
@@ -69,6 +69,14 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 [trace.py](../copycat/analysis/trace.py) 用已有回放预测每股绳的位置，再由画面决定是否有绳。`respond` 用 24 个方向的细线滤波求每个像素与两侧的最小反差，`_route` 以动态规划沿预测的绳段取最强的平滑路线，`_smooth` 只保留能用三次曲线在 2 像素内拟合的部分。每 12 帧取一次全图响应，用时间上至少相隔 14 帧的 8 张取中值，扣除静止背景。手部凸包和球壳区域不参与。已描出的线会从响应中遮去，使相邻两股分到不同的线。
 
 `select` 从最清楚的线段学习本片绳色，保留颜色一致且在前后两帧内得到印证的线段。`add_lines` 把结果写成新的观测表，保留人工描线。命令见[标准流程](../skills/yoyo-analysis/SKILL.md#标定与求解)，适用条件见[自动描线](../skills/yoyo-analysis/references/LINE_EVIDENCE.md#自动描线)。画面不能给出深度，被遮挡和严重拖影的绳段仍由动力学估计。
+
+5A 改为追踪整根绳。配重离手后绳会甩成大圈，离原动作的绳位很远，`trace.py` 的搜索带够不到。
+
+1. [lines.py](../copycat/analysis/lines.py) 以全片取样的中值画面为布景，在变动区域内寻找任意形状的细线。亮线与暗线分开计算，缩小后的画面另找拖影。`learn` 用已解出的绳段和远处的短线训练颜色分类，`judge` 给每条线一个像绳的程度。
+2. [rope.py](../copycat/analysis/rope.py) 在画面平面内推演定长的绳。`carry` 处理搭脱：松开支点时两股按当时的形状合并，新支点在最近处把一股分开。`advance` 按重量和惯性推到下一帧，`explain` 依 `PLANS` 试几种用画面修正的方式，`judge` 比较未解释的线、该见而未见的绳、突然移动和多余的来回弯折。松绳凭空出现或消失由 `_sudden` 计价。
+3. `follow` 每帧保留 5 个解释，支点变化可比原动作早或晚 2 帧。`settle` 正反各走一遍并逐段取较好的一边，`measure` 用沿线的证据重读拉紧的绳段，`bridge` 从遮挡前后的形状补上 8 帧以内看不见的部分。
+4. `follow_video` 分段并行，先用原动作学颜色，再用第一遍找到的绳圈重学。`worn` 压低衣服图案和褶皱的得分：它们在相隔很远的帧里仍落在身体的同一处。`courses` 把支点与原动作一致的各股写成描线，并用 `between` 指定所在的支点间。
+5. 求解时 [calibration.py](../copycat/analysis/calibration.py) 的 `seen_curves` 沿整股描线均匀布点，绳圈不会只剩几个折点。
 
 ## Agent 标注与验证
 
