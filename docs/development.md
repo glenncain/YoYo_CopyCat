@@ -27,9 +27,9 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace`、`lines`、`rope`、`taut`、`refine`、`around`、`earn`、`finish` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace`、`lines`、`rope`、`taut`、`refine`、`guess`、`around`、`earn`、`finish` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
-| [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface`、`tension`、`forces`、`drape` |
+| [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface`、`tension`、`forces`、`drape`、`cable` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
 | [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js`、`correct.js` |
 | [models/](../models/) | 推理权重和几何参数 | `manifest.json` 提供统一骨架、球型尺寸、配重和组别映射 |
@@ -91,8 +91,9 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 
 [finish.py](../copycat/analysis/finish.py) 把以上步骤串成一条命令。细线只读一次，供修正、比较和存疑列表共用。各版分别求解，失败的版本记入报告而不中断，最后按全片平均支持度选出一版，包括原标定在内。
 
-支持度只看画面中的线是否有绳解释，看不出多余的绳。选出的版本再过两条真实绳的规律，由 `obey` 用 `analyze.redo` 逐段求解，段与段至少隔开两倍衔接余量。
+支持度只看画面中的线是否有绳解释，看不出多余的绳。选出的版本再过三条真实绳的规律，由 `obey` 用 `analyze.redo` 逐段求解，段与段至少隔开两倍衔接余量。
 
+- [guess.py](../copycat/analysis/guess.py) 为每帧列出若干候选绳路，以细线和牛顿第二定律共同打分，再用动态规划求全片最佳序列。相邻两帧至多差一个支点。[cable.py](../copycat/physics/cable.py) 提供所用的绳模型：绳是支点间的直线段，碰到支点时断开、离开时接合，接合处离直线越远代价越高；绕向不能在大角度下突然翻转；支点两侧的拉力比不超过 `exp(摩擦 × 包角)`，轴上不超过 `BEARING`。从已跟踪的球反推所需的力，不向前模拟摆动，因为摩擦未知时约 0.25 秒后误差就超过数厘米。五段片子都参与过调参（第五段先作为未见过的片子检查过一次），其中加入摩擦限制没有提高选对绳路的比例，保留它是为了排除不可能的拉力差。
 - [around.py](../copycat/analysis/around.py) 找绕过整只手的绳。每帧取指向两侧相邻支点的直线段，比较它们通过各对手缘关节的距离与通过任一单指的距离，再在整次过手内求得分最大的区间和关节对。受拉的绳不会无故滑到手后，区间因此延伸到这次过手的开始和结束。前后侧取手内可见线最少的那部分帧判断，因为其他绳股也会从手前经过。
 - [earn.py](../copycat/analysis/earn.py) 检查每股离手、离球部分的弯度，没有画面、受力或前后记忆支持的弯曲改为两支点间的直线。
 

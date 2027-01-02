@@ -55,7 +55,7 @@ class Finish(unittest.TestCase):
                                sources=lambda folder:{},take_back=lambda files,earlier,frames:files,
                                motion_json=lambda clip:clip.name,
                                support=lambda frames,*a:np.full(6,worth[frames[0]]),
-                               around_project=lambda *a,**k:({},[]),tauten_project=lambda *a,**k:({},[])):
+                               around_project=lambda *a,**k:({},[]),guess_project=lambda *a,**k:({},[]),tauten_project=lambda *a,**k:({},[])):
             given = Path(root)/"given"
             given.mkdir()
             report = finish("v",given,"5A",Clip("given"),Path(root)/"out")
