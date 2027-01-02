@@ -27,7 +27,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace`、`lines`、`rope`、`refine` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`freehand`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration`、`splice`、`correct`、`trace`、`lines`、`rope`、`taut`、`refine`、`finish` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface`、`tension`、`forces`、`drape` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
@@ -76,7 +76,8 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 2. [rope.py](../copycat/analysis/rope.py) 在画面平面内推演定长的绳。`carry` 处理搭脱：松开支点时两股按当时的形状合并，新支点在最近处把一股分开。`advance` 按重量和惯性推到下一帧，`explain` 依 `PLANS` 试几种用画面修正的方式，`judge` 比较未解释的线、该见而未见的绳、突然移动和多余的来回弯折。松绳凭空出现或消失，或在一帧内越过支点跑到另一股，由 `_sudden` 计价。
 3. `follow` 每帧保留 5 个解释，支点变化可比原动作早或晚 2 帧。`settle` 正反各走一遍并逐段取较好的一边，`measure` 用沿线的证据重读拉紧的绳段，`bridge` 从遮挡前后的形状补上 8 帧以内看不见的部分。
 4. `follow_video` 分段并行，先用原动作学颜色，再用第一遍找到的绳圈重学。`worn` 压低衣服图案和褶皱的得分：它们在相隔很远的帧里仍落在身体的同一处。`courses` 把支点与原动作一致的各股写成描线，并用 `between` 指定所在的支点间，`wrapped` 列出的绕过身体的绳股须经过原动作的绕臂处，`doubled` 和 `skin` 去掉沿前臂折返的绳股。`whole` 让描线取代手工导向点。
-5. 求解时 [calibration.py](../copycat/analysis/calibration.py) 的 `seen_curves` 沿整股描线均匀布点，绳圈不会只剩几个折点。
+5. [taut.py](../copycat/analysis/taut.py) 的 `steady` 按同一股的前后各帧重画描线。逐点照抄描线会把像素噪声和支点偏差变成抖动的波纹，所以受力的股只保留一条稳健拟合的直线和两端短弯，松圈用少量正弦波表示。
+6. 求解时 [calibration.py](../copycat/analysis/calibration.py) 的 `seen_curves` 沿整股描线均匀布点，绳圈不会只剩几个折点。
 
 ### 按画面修正绳路
 
@@ -87,6 +88,8 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 - `connect` 把同时发生的变化分到相邻帧，每帧一次搭脱，从先搭后脱和先脱后搭中选用绳较少的顺序。`rename` 让持续的接触沿用同一 id。
 - 每次修正后用 `pose_cords` 检查绳长，放不下的帧恢复原绳路再算。绕指后的长度要到求解时才知道，`SPARE` 为此留出余量。
 - `choose_project` 比较的是求解后的整根绳，因此能发现换指后反而变差的帧。
+
+[finish.py](../copycat/analysis/finish.py) 把以上步骤串成一条命令。细线只读一次，供修正、比较和存疑列表共用。各版分别求解，失败的版本记入报告而不中断，最后按全片平均支持度选出一版，包括原标定在内。
 
 ## Agent 标注与验证
 

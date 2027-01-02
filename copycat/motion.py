@@ -27,6 +27,10 @@ class FrameError(ValueError):
             groups.setdefault(text,[]).append(i)
         super().__init__("\n".join(f"第 {frame_list(rows)} 帧{text}" for text,rows in groups.items()))
 
+    def __reduce__(self):
+        # A worker process hands the reasons over, not the finished message.
+        return FrameError,(self.reasons,)
+
 
 class Failures(dict):
     """Finish a pass over independent exposures before reporting the bad ones."""

@@ -17,8 +17,9 @@ import numpy as np
 from copycat.analysis.calibration import lookup
 from copycat.analysis.lines import BANK, HALF, length, shift
 from copycat.analysis.project import resolve, sources, visit_ids
-from copycat.analysis.rope import SHOWN, follow_video, names
+from copycat.analysis.rope import SHOWN, even, follow_video, names
 from copycat.analysis.sampling import frame_range, open_video
+from copycat.analysis.taut import NODES, steady
 from copycat.checks.linecheck import distances, path_pins, project_points
 from copycat.physics.cord import anchor
 
@@ -66,6 +67,7 @@ class Course:
     span: int
     seen: bool              # the picture shows it, otherwise it follows from weight and momentum
     cord: int = 0
+    supports: np.ndarray | None = None  # both ends, also where something hides the string next to them
 
 
 def respond(image):
@@ -356,9 +358,25 @@ def courses(story, frames, balls, scale, over):
     found = {}
     for i,guess in story.items():
         same = names(guess.supports) == tuple(path_pins(frames[i]["strings"][0]).values())
-        found[i] = [Course(p := _shown(s.points if s.shown is None else s.shown),j,s.seen >= SHOWN and length(p) >= LEAST)
+        found[i] = [Course(p := _shown(s.points if s.shown is None else s.shown),j,s.seen >= SHOWN and length(p) >= LEAST,
+                           supports=s.points[[0,-1]])
                     for j in (kept(i,guess) if same else []) for s in (guess.strands[j],)]
     return found
+
+
+def straighten(found, visits, over, scale):
+    """Redraw every visible strand through time. Strands round an arm keep the shape that was seen."""
+    strands = {}
+    for i,row in found.items():
+        for course in row:
+            if course.seen and course.span not in over[i]:
+                strands.setdefault(tuple(visits[i][course.span:course.span+2]),{})[i] = course
+    for strand in strands.values():
+        calm = steady({i:course.points for i,course in strand.items()},scale,
+                      {i:course.supports for i,course in strand.items()})
+        for i,points in calm.items():
+            # A support can lie outside the picture, and marks cannot.
+            strand[i].points = points if ((points >= 0)&(points <= 1280)).all() else _shown(even(points,NODES))
 
 
 def trace_project(file, folder, division, base, *, hypothesis=None, frames=None, redraw=False):
@@ -372,13 +390,45 @@ def trace_project(file, folder, division, base, *, hypothesis=None, frames=None,
     if division == "5A":
         data,_ = resolve(files,hypothesis)
         whole = dict(visits=visit_ids(data["tracks"][0]["routes"],len(solved)),case=spec.provenance["hypothesis"])
+        strands = [len(list(path_pins(f["strings"][0]))) for f in solved]
+        if strands != [len(ids) for ids in whole["visits"]]:
+            raise ValueError("描线用的回放与标定的绳路不同，先用这份标定求解")
         over = wrapped(spec.ropes[0].routes,spec.ropes[0]["bodyWraps"],spec.ropes[0]["guides"])
         found = courses(follow_video(file,solved,spec,lo,hi),solved,spec.ropes[0]["ball"],spec["pixelsPerMeter"],over)
+        straighten(found,whole["visits"],over,spec["pixelsPerMeter"])
     else:
         found = trace_video(file,solved,spec,lo,hi)
     files,summary = add_lines(files,found,redraw=redraw,**whole)
     resolve(files,hypothesis)
     return files,summary
+
+
+def take_back(files, earlier, frames):
+    """Put the lines of these exposures back as they were in the earlier layers of the same project."""
+    table,source,rules = (json.loads(files[k]) for k in ("observations","hypotheses","constraints"))
+    before,cases,named = (json.loads(earlier[k]) for k in ("observations","hypotheses","constraints"))
+    for i in frames:
+        table["observations"][i] = before["observations"][i]
+
+    def merge(now, then, key):
+        rows = [row for row in now.get(key,[]) if row["frame"] not in frames]
+        rows += [row for row in then.get(key,[]) if row["frame"] in frames]
+        if rows or key in now:
+            now[key] = sorted(rows,key=lambda row:row["frame"])
+
+    merge(rules,named,"lines")
+    for name,each in source["cases"].items():
+        merge(each,cases["cases"][name],"assignments")
+    return _packed(files,table,source,rules)
+
+
+def _packed(files, table, source, rules):
+    """The layers with changed marks, and the fingerprint that ties them together."""
+    def pack(data):
+        return json.dumps(data,ensure_ascii=False,indent=1).encode()
+    raw = pack(table)
+    source["observationsSha256"] = hashlib.sha256(raw).hexdigest()
+    return dict(files,observations=raw,hypotheses=pack(source),constraints=pack(rules))
 
 
 def _simple(points):
@@ -454,9 +504,4 @@ def add_lines(files, found, *, redraw=False, visits=None, case=None):
                 each.setdefault("assignments",[]).extend(
                     dict(cord=p.cord,frame=i,line=f"{PREFIX}{n}",evidence="自动描线，沿已解出的该绳附近找到")
                     for n,p in enumerate(fresh))
-    def pack(data):
-        return json.dumps(data,ensure_ascii=False,indent=1).encode()
-    raw = pack(table)
-    source["observationsSha256"] = hashlib.sha256(raw).hexdigest()
-    return dict(files,observations=raw,hypotheses=pack(source),constraints=pack(rules)),dict(
-        lines=lines,frames=frames,redrawn=redrawn)
+    return _packed(files,table,source,rules),dict(lines=lines,frames=frames,redrawn=redrawn)

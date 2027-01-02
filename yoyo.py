@@ -142,7 +142,10 @@ def parser():
     choosing = sub.add_parser("choose", description="5A 逐帧比较同一片子的几版标定，取画面最支持的一版")
     choosing.add_argument("--calibration", type=Path, nargs="+", required=True, help="各版标定，第一版为主")
     choosing.add_argument("--base", type=Path, nargs="+", required=True, help="各版标定求解出的全片回放，顺序相同")
-    for each in (fixing,choosing):
+    ending = sub.add_parser("finish", description="5A 标准收尾：自动描线、修正搭脱和手指、逐帧比较，取画面最支持的一版并列出存疑时刻")
+    ending.add_argument("--calibration", type=Path, required=True)
+    ending.add_argument("--base", type=Path, required=True, help="同一标定先前的全片回放")
+    for each in (fixing,choosing,ending):
         each.add_argument("video", type=Path)
         each.add_argument("-d", "--division", choices=DIVISIONS, required=True)
         each.add_argument("--hypothesis")
@@ -269,6 +272,11 @@ def run(args):
                                             hypothesis=args.hypothesis)
         write_project(args.output, files)
         return emit(summary)
+    if command == "finish":
+        from copycat.analysis.finish import finish
+        base = MotionFile.model_validate_json(args.base.read_bytes()).expanded
+        return emit(finish(args.video, args.calibration, args.division, base, args.output, hypothesis=args.hypothesis,
+                           cache=runtime.POSES, say=lambda text: print(text, file=sys.stderr, flush=True)))
     if command == "compile-calibration":
         files = dict(observations=args.file.read_bytes(), hypotheses=args.hypotheses.read_bytes(),
                      constraints=args.constraints.read_bytes())

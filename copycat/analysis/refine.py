@@ -65,6 +65,12 @@ class Lines:
                    np.repeat([min(1,line.string) for line in lines],[len(p) for p in parts]),4/scale)
 
 
+def read_lines(file, frames, spec):
+    """String-like lines of a whole clip, one entry per exposure."""
+    found = string_lines(file,frames,spec,0,len(frames)-1)[1]
+    return [Lines.of(each,spec["pixelsPerMeter"]) for each in found]
+
+
 def expand(routes, count):
     """The visits of every exposure."""
     rows = []
@@ -411,8 +417,11 @@ def _single(spec, clips, division):
             raise ValueError("所用回放与标定的组别或帧数不一致")
 
 
-def refine_project(file, folder, division, base, *, hypothesis=None, fingers=False):
-    """Correct the timing, and the fingers if asked, along an earlier replay. Returns a new set of project layers and the counts."""
+def refine_project(file, folder, division, base, *, hypothesis=None, fingers=False, lines=None):
+    """Correct the timing, and the fingers if asked, along an earlier replay. Returns a new set of project layers and the counts.
+
+    `lines` are those already read from the clip along this replay.
+    """
     from copycat.analysis.analyze import calibrated_tracks
     spec = lookup(file,division,folder,hypothesis=hypothesis)
     _single(spec,[base],division)
@@ -420,7 +429,7 @@ def refine_project(file, folder, division, base, *, hypothesis=None, fingers=Fal
     routes = resolve(files,hypothesis)[0]["tracks"][0]["routes"]
     frames,scale,rope = [f.model_dump() for f in base.frames],spec["pixelsPerMeter"],spec.ropes[0]
     balls = [np.asarray(p[:2],float) for p in rope["ball"]]
-    lines = [Lines.of(found,scale) for found in string_lines(file,frames,spec,0,len(frames)-1)[1]]
+    lines = lines or read_lines(file,frames,spec)
     data = calibrated_tracks(file,lambda n:None,spec)
     old,total = expand(routes,len(frames)),rope["cordLength"]
     hands = [Hands(*each[:4],scale,each[4]) for each in zip(frames,old,data.points,balls,lines)] if fingers else []
@@ -444,7 +453,13 @@ def refine_project(file, folder, division, base, *, hypothesis=None, fingers=Fal
                      retimed=sum(a != b for a,b in zip(moved,rows)),unreachable=sorted(closed))
 
 
-def choose_project(file, folders, division, bases, *, hypothesis=None):
+def support(frames, balls, lines, scale):
+    """How well the lines of every exposure support a solved string."""
+    return np.array([_support(project_points(np.array([anchor(f,k) for k in f["strings"][0]]),f["balls"][0],ball,scale),
+                              found,scale,WIDE) for f,ball,found in zip(frames,balls,lines)])
+
+
+def choose_project(file, folders, division, bases, *, hypothesis=None, lines=None):
     """Take every exposure from the version whose solved string the picture supports best."""
     specs = [lookup(file,division,folder,hypothesis=hypothesis) for folder in folders]
     _single(specs[0],bases,division)
@@ -453,10 +468,8 @@ def choose_project(file, folders, division, bases, *, hypothesis=None):
     files,case = [sources(folder) for folder in folders],spec.provenance["hypothesis"]
     rows = [expand(resolve(f,hypothesis)[0]["tracks"][0]["routes"],count) for f in files]
     clips = [[f.model_dump() for f in base.frames] for base in bases]
-    lines = [Lines.of(found,scale) for found in string_lines(file,clips[0],spec,0,count-1)[1]]
-    worth = np.array([[_support(project_points(np.array([anchor(f,k) for k in f["strings"][0]]),f["balls"][0],ball,scale),
-                                found,scale,WIDE) for f,ball,found in zip(clip,balls,lines)] for clip in clips])
-    worth = np.array([np.convolve(row,np.ones(3)/3,"same") for row in worth])
+    lines = lines or read_lines(file,clips[0],spec)
+    worth = np.array([np.convolve(support(clip,balls,lines,scale),np.ones(3)/3,"same") for clip in clips])
     worth[0] += OTHER
     best,back = worth[:,0],[]
     for i in range(1,count):

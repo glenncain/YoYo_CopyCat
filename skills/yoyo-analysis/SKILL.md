@@ -24,6 +24,7 @@ description: 分析、修订或校验 1A–5A 悠悠球视频与回放时使用�
 | 判断遮挡、重合、回股、搭指和滑移 | 全部。读[原片观察](references/LINE_EVIDENCE.md#观察记录)和[指面标注](references/CALIBRATION.md#指面标注)。双绳分别标时间线 |
 | 写时间线、查工程窗口、修改路线或轨迹 | 全部。读[工程编辑](references/EDITING.md#修改分层工程)。独立观测表可单独[补描](references/EDITING.md#修改观测表) |
 | 沿已有动作自动补描可见绳段 | 全部。读[自动描线](references/LINE_EVIDENCE.md#自动描线)，抽查后再求解 |
+| 5A 发布前的描线、修正和比较 | 5A。必做，读[标准收尾](references/LINE_EVIDENCE.md#标准收尾) |
 | 指定股归属、拟合权重、留出集和直股，比较两版报告 | 全部。读[逐线证据](references/LINE_EVIDENCE.md)、[直股和配对](references/CALIBRATION.md#直股和配对)与[报告对照](references/DIAGNOSTICS.md#比较两版原片验收报告) |
 | 标注绕行或排查穿插 | 双绳和配重组用[绕上臂与绕腕](references/CALIBRATION.md#绕上臂与绕腕)，双绳另见[绕腕](references/DUAL.md#双绳绕腕)，全部可用[后颈、过肘与腿下](references/CALIBRATION.md#身体绕行)。全部可查[几何诊断](references/DIAGNOSTICS.md) |
 | 改已有动作的步骤、导入导出 | 全部。读[步骤文字](references/EDITING.md#修改动作步骤)和[动作协议与接口](references/PROTOCOL.md) |
@@ -94,16 +95,13 @@ node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/proje
 
 命令输出描出的线数和帧数。`--frames 70:83` 只描一段。手绘线、visible 帧和 not_visible 帧保持不变，加 `--redraw` 时与自动描线重合的粗略手绘线改用自动描线。[自动描线](references/LINE_EVIDENCE.md#自动描线)说明适用条件和抽查方法。
 
-5A 片子求解后，再按原片修正搭线和脱线的时刻，重新求解，并与原来的一版逐帧比较：
+**5A 标准收尾**。每部 5A 片子在首次全片求解后、发布前都要运行 `finish`，代替上面的 `trace`。它依次描线、修正搭脱时刻、查找真正持绳的手指、逐帧比较各版并重新求解，整个过程可能需要半小时以上，用后台方式运行并等它结束。
 
 ```text
-node yoyo.mjs refine practice.mp4 -d 5A --calibration scratch/run-example/project-traced --base scratch/run-example/motion-traced.json -o scratch/run-example/project-refined
-node yoyo.mjs analyze practice.mp4 -d 5A --calibration scratch/run-example/project-refined -o scratch/run-example/motion-refined.json
-node yoyo.mjs choose practice.mp4 -d 5A --calibration scratch/run-example/project-traced scratch/run-example/project-refined --base scratch/run-example/motion-traced.json scratch/run-example/motion-refined.json -o scratch/run-example/project-chosen
-node yoyo.mjs analyze practice.mp4 -d 5A --calibration scratch/run-example/project-chosen -o scratch/run-example/motion-chosen.json
+node yoyo.mjs finish practice.mp4 -d 5A --calibration scratch/run-example/project --base scratch/run-example/motion.json -o scratch/run-example/finished
 ```
 
-绳常由拇指、中指或小指撑开时，给 `refine` 加 `--fingers`。[修正搭脱和手指](references/LINE_EVIDENCE.md#修正搭脱和手指)说明顺序和限制。
+输出目录中，`project` 和 `motion.json` 是画面最支持的一版，`report.json` 写明选用哪版、各版得分、未能求解的版本及原因，`steps` 保留中间各版。`doubts` 按可疑程度列出画面不支持回放的时刻。发布前按 `seconds` 逐条对照原片，绳路确实有误时修改 `finished/project`，用它和重新求解的动作再运行一次。看不清而无法确认的时刻如实告诉用户。[标准收尾](references/LINE_EVIDENCE.md#标准收尾)说明判断方法。
 
 选分支时，检查、编辑、校验、求解及原片复核使用同一 `--hypothesis 名称`，每版分别命名动作和报告。直股疑似被拉弯时，保持原片、标定和总长相同，分别用 `--length-mode adaptive` 与 `--length-mode fixed` 比较同股线位与松圈。
 
