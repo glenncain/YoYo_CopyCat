@@ -27,6 +27,9 @@ STROKE = 4.
 # A straight stroke is no evidence of a bow. An offset this large only means
 # that the finger or axle behind it is slightly misplaced. In metres.
 OFFSET = .025
+# A strand that pulls with this share of the weight of the yo-yo is straight,
+# whatever shape was traced. The offset above is all that a trace may add.
+LOADED = .5
 # Sweep a strand in small steps so that it cannot jump over a finger or an arm.
 STEP = .01
 STEPS = 24
@@ -159,7 +162,7 @@ def straight(stroke):
 class Picture:
     """The traced strokes and authored guides that a tightened cord must still fit."""
     def __init__(self, plan, i, frame):
-        self.strokes,self.slack,self.extra = [],[],None
+        self.strokes,self.slack,self.pulled,self.extra = [],[],[],None
         if plan is None:
             return
         index = plan.index
@@ -182,6 +185,7 @@ class Picture:
         if visible:
             self.slack = [min(limit,marks["limit"]) for limit in [*self.slack,STROKE]]
             self.extra = marks["lines"],marks["masks"]
+        self.pulled = self.slack if visible else [max(limit,OFFSET*self.place[2]) for limit in self.slack]
 
     def errors(self, xyz):
         if not self.strokes:
@@ -258,13 +262,18 @@ def shares(xyz, a, b, move, obstacles, picture, limits):
     return allowed
 
 
-def flights(frame, index, division, picture, turns=()):
-    """Each free run with its taut shape and the shares of that change which are allowed."""
+def flights(frame, index, division, picture, turns=(), loaded=()):
+    """Each free run with its taut shape and the shares of that change which are allowed.
+
+    `loaded` are the strands, counted from the start of the cord, that the motion shows under tension.
+    """
     path = frame["strings"][index]
     xyz = np.array([anchor(frame,key) for key in path],float)
     obstacles = Obstacles(frame,index,division)
     guard = ball_radius(division)+RIM
-    limits = [np.maximum(row,limit)+1e-6 for row,limit in zip(picture.errors(xyz),picture.slack)]
+    errors = picture.errors(xyz)
+    fitted = [np.maximum(row,limit)+1e-6 for row,limit in zip(errors,picture.slack)]
+    pulled = [np.maximum(row,limit)+1e-6 for row,limit in zip(errors,picture.pulled)]
     for key,a,b in supports(frame,index,division,xyz,turns):
         obstacles.near(xyz,a,b)
         taut = pull(xyz,a,b,obstacles)
@@ -275,7 +284,7 @@ def flights(frame, index, division, picture, turns=()):
         size = np.linalg.norm(move,axis=1).max()
         if size < 1e-4:
             continue
-        yield key,Flight(a,b,move,size,shares(xyz,a,b,move,obstacles,picture,limits))
+        yield key,Flight(a,b,move,size,shares(xyz,a,b,move,obstacles,picture,pulled if key[2] in loaded else fitted))
 
 
 class Flight(NamedTuple):
@@ -290,7 +299,9 @@ def tighten(frames, index, division, turns, plan=None, budgets=None):
     """Straighten what is under tension and let go of what is not."""
     skip = plan.traced.keys() | plan.returns.keys() | plan.transfers if plan else ()
     forces = read_forces(frames,index,division)
-    rows = [{} if i in skip else dict(flights(f,index,division,Picture(plan,i,f),turns[i]))
+    heavy = -LOADED*GRAVITY[1]*ball_profile(division)["massGrams"]/1000
+    loaded = [{k for k,pull in enumerate(each.pull) if pull is not None and pull > heavy} for each in forces]
+    rows = [{} if i in skip else dict(flights(f,index,division,Picture(plan,i,f),turns[i],loaded[i]))
             for i,f in enumerate(frames)]
     for i,(frame,row) in enumerate(zip(frames,rows)):
         path = frame["strings"][index]

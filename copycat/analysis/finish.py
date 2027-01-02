@@ -3,6 +3,10 @@
 Every step adds a solved version of the clip. A step that cannot be solved is left
 out, and the version whose string the picture supports best over the whole clip wins,
 so the result is never worse supported than the replay it started from.
+
+Two rules of real string follow. String that reaches a hand in two places goes round
+the hand, and string hangs loose only for a reason. Lines cannot tell a loop that is
+not there, so these steps may cost a little support.
 """
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -12,16 +16,20 @@ import shutil
 
 import numpy as np
 
-from copycat.analysis.analyze import analyze
+from copycat.analysis.analyze import analyze, redo
+from copycat.analysis.around import around_project
 from copycat.analysis.calibration import lookup
+from copycat.analysis.earn import tauten_project
 from copycat.analysis.project import sources, write_project
 from copycat.analysis.refine import choose_project, read_lines, refine_project, support
+from copycat.analysis.splice import CONTEXT
 from copycat.analysis.trace import take_back, trace_project
 from copycat.motion import FrameError, Motion, MotionFile, motion_json
 
 DOUBT = .6      # lower support is worth a look: about half of such exposures are off
 JOIN = 3        # doubtful exposures this close together are one moment
 ROOM = (1,3,6) # exposures around a blocked one that lose their traced lines, attempt by attempt
+LOSS = .1      # support that a rule of real string may cost where it changes the string
 KINDS = dict(timing=False,fingers=True)
 
 
@@ -41,6 +49,59 @@ def _solve(file, folder, division, hypothesis, cache):
     raw = motion_json(clip)
     folder.with_suffix(".json").write_text(raw,encoding="utf8")
     return MotionFile.model_validate_json(raw).expanded,None
+
+
+def _resolve(file, folder, division, hypothesis, cache, base, span):
+    """Solve one section of a clip again. Returns its frames and the first one's place, or the error."""
+    try:
+        clip,summary = redo(file,division,base,f"{span[0]}:{span[-1]}",calibration=folder,hypothesis=hypothesis,cache=cache)
+    except ValueError as error:
+        return None,error
+    if summary["seamCrossings"]:
+        return None,ValueError("接缝处绳穿过手或身体")
+    first,last = summary["frames"]
+    return ([f.model_dump() for f in clip.frames[first:last+1]],first),None
+
+
+def sections(changed):
+    """Changed exposures as tuples. Those that share solved context stay together."""
+    cuts = np.flatnonzero(np.diff(changed) > 2*CONTEXT+1)+1
+    return [tuple(map(int,part)) for part in np.split(np.array(changed,int),cuts) if len(part)]
+
+
+def obey(make, before, file, folder, division, clip, weigh, *, hypothesis=None, cache=None):
+    """Apply one rule of real string section by section. Returns the new clip and its exposures, or none.
+
+    `make` writes the project without the exposures it is given and returns those it changed. A section that
+    cannot be solved gives up the exposures in the way, then all of them. `weigh` reads the support of some
+    frames from their first place on, and `before` holds that of the clip.
+    """
+    without,known,tries = set(),{},0
+    while changed := make(without):
+        keys = sections(changed)
+        fresh = [key for key in keys if key not in known]
+        with ProcessPoolExecutor(2) as pool:
+            jobs = [pool.submit(_resolve,file,folder,division,hypothesis,cache,clip,key) for key in fresh]
+            known |= {key:job.result() for key,job in zip(fresh,jobs)}
+        bad = False
+        for key in keys:
+            part,error = known[key]
+            if part and weigh(*part)[np.array(key)-part[1]].mean() >= before[list(key)].mean()-LOSS:
+                continue
+            bad = True
+            # What is in the way may lie next to the exposure that fails, and may be longer than a moment.
+            reasons = getattr(error,"reasons",None) or key
+            far = {i:min(abs(i-j) for j in reasons) for i in key}
+            room = max(1<<tries,min(far.values()))
+            without |= {i for i in key if far[i] <= room}
+        if not bad:
+            frames = [f.model_dump() for f in clip.frames]
+            for key in keys:
+                part,first = known[key][0]
+                frames[first:first+len(part)] = part
+            return Motion.model_validate(clip.model_dump()|dict(frames=frames)),changed
+        tries += 1
+    return None,[]
 
 
 def doubts(worth, fps):
@@ -112,11 +173,43 @@ def finish(file, folder, division, base, output, *, hypothesis=None, cache=None,
                                       hypothesis=hypothesis,lines=lines)
         if sum(n > 0 for n in counts["frames"]) > 1:
             solve(dict(mixed=files))
-    worth = {v.name:support([f.model_dump() for f in v.clip.frames],balls,lines,scale) for v in versions}
-    best = max(versions,key=lambda v:worth[v.name].mean())
+    def weigh(frames, first=0):
+        part = slice(first,first+len(frames))
+        return support(frames,balls[part],lines[part],scale)
+
+    def worth(version):
+        return weigh([f.model_dump() for f in version.clip.frames])
+
+    best = max(versions,key=lambda v:worth(v).mean())
+    found = []
+
+    def around(*args, **kwargs):
+        files,found[:] = around_project(*args,**kwargs)
+        return files,sorted({i for wrap in found for i in range(wrap.first,wrap.last+1)})
+
+    taut = []
+    for name,rule,text in (("around",around,"查找绕手的绳并求解"),("taut",tauten_project,"拉直没有理由松弛的绳并求解")):
+        say(text)
+
+        def make(without):
+            files,changed = rule(file,best.folder,division,best.clip,hypothesis=hypothesis,lines=lines,without=without)
+            shutil.rmtree(steps/name,ignore_errors=True)
+            write_project(steps/name,files)
+            return changed
+
+        clip,taut = obey(make,worth(best),file,steps/name,division,best.clip,weigh,hypothesis=hypothesis,cache=cache)
+        if clip:
+            best = Version(name,steps/name,clip)
+            versions.append(best)
+            (steps/f"{name}.json").write_text(motion_json(clip),encoding="utf8")
+    worths = {v.name:worth(v) for v in versions}
     shutil.copytree(best.folder,output/"project")
     (output/"motion.json").write_text(motion_json(best.clip),encoding="utf8")
-    report = dict(version=best.name,support={name:round(float(each.mean()),3) for name,each in worth.items()},
-                  leftOut=left_out,untraced=sorted(untraced),doubts=doubts(worth[best.name],best.clip.fps))
+    fps = best.clip.fps
+    report = dict(version=best.name,support={name:round(float(each.mean()),3) for name,each in worths.items()},
+                  leftOut=left_out,untraced=sorted(untraced),
+                  around=[dict(frames=[wrap.first,wrap.last],seconds=[round(wrap.first/fps,2),round(wrap.last/fps,2)],
+                               between=[wrap.enter,wrap.leave],side=wrap.side) for wrap in found],
+                  straightened=taut,doubts=doubts(worths[best.name],fps))
     (output/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=1),encoding="utf8")
     return report

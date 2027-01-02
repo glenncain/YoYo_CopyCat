@@ -421,3 +421,12 @@ def revise(files, changes, hypothesis):
     updated = dict(files, hypotheses=json.dumps(source, ensure_ascii=False, indent=2).encode())
     revised, _ = resolve(updated, name)
     return updated, original, revised
+
+
+def packed(files, table, source, rules):
+    """The layers with changed marks, and the fingerprint that ties them together."""
+    def pack(data):
+        return json.dumps(data,ensure_ascii=False,indent=1).encode()
+    raw = pack(table)
+    source["observationsSha256"] = hashlib.sha256(raw).hexdigest()
+    return dict(files,observations=raw,hypotheses=pack(source),constraints=pack(rules))

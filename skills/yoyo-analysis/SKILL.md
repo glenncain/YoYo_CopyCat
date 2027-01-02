@@ -95,13 +95,13 @@ node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/proje
 
 命令输出描出的线数和帧数。`--frames 70:83` 只描一段。手绘线、visible 帧和 not_visible 帧保持不变，加 `--redraw` 时与自动描线重合的粗略手绘线改用自动描线。[自动描线](references/LINE_EVIDENCE.md#自动描线)说明适用条件和抽查方法。
 
-**5A 标准收尾**。每部 5A 片子在首次全片求解后、发布前都要运行 `finish`，代替上面的 `trace`。它依次描线、修正搭脱时刻、查找真正持绳的手指、逐帧比较各版并重新求解，整个过程可能需要半小时以上，用后台方式运行并等它结束。
+**5A 标准收尾**。每部 5A 片子在首次全片求解后、发布前都要运行 `finish`，代替上面的 `trace`。它依次描线、修正搭脱时刻、查找真正持绳的手指、逐帧比较各版并重新求解，再查找绕过手掌或手背的绳、拉直没有理由松弛的绳，整个过程可能需要半小时以上，用后台方式运行并等它结束。
 
 ```text
 node yoyo.mjs finish practice.mp4 -d 5A --calibration scratch/run-example/project --base scratch/run-example/motion.json -o scratch/run-example/finished
 ```
 
-输出目录中，`project` 和 `motion.json` 是画面最支持的一版，`report.json` 写明选用哪版、各版得分、未能求解的版本及原因，`steps` 保留中间各版。`doubts` 按可疑程度列出画面不支持回放的时刻。发布前按 `seconds` 逐条对照原片，绳路确实有误时修改 `finished/project`，用它和重新求解的动作再运行一次。看不清而无法确认的时刻如实告诉用户。[标准收尾](references/LINE_EVIDENCE.md#标准收尾)说明判断方法。
+输出目录中，`project` 和 `motion.json` 是最终采用的一版，`report.json` 写明选用哪版、各版得分、未能求解的版本及原因、绕手的区间和拉直的帧，`steps` 保留中间各版。`doubts` 按可疑程度列出画面不支持回放的时刻。发布前按 `seconds` 逐条对照原片，绳路确实有误时修改 `finished/project`，用它和重新求解的动作再运行一次。看不清而无法确认的时刻如实告诉用户。[标准收尾](references/LINE_EVIDENCE.md#标准收尾)说明判断方法。
 
 选分支时，检查、编辑、校验、求解及原片复核使用同一 `--hypothesis 名称`，每版分别命名动作和报告。直股疑似被拉弯时，保持原片、标定和总长相同，分别用 `--length-mode adaptive` 与 `--length-mode fixed` 比较同股线位与松圈。
 

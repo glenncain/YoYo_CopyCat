@@ -109,6 +109,25 @@ class Tension(unittest.TestCase):
         self.assertLess(np.abs(points(frames[0])[:,:2]-before[:,:2]).max(),.012)
         self.assertGreater(bow(frames[0]),.1)
 
+    def test_a_strand_that_carries_the_yoyo_is_straight_however_it_was_traced(self):
+        def traced(count):
+            frames = sagging(count)
+            for i,f in enumerate(frames):
+                start = anchor(f,"R10")
+                end = start+[.002*i,-.45,.25]
+                f["balls"] = [end.tolist()]
+                u = np.linspace(0,1,25)[:,None]
+                side = start+u*(end-start)+[.02,0,0]*np.sin(np.pi*u)
+                f["strings"] = [["R10",*side[1:-1].tolist(),"Y0"]]
+            plan = picture(frames,pixels(frames[0]).tolist())
+            for i,f in enumerate(frames):
+                plan["observations"][i]["lines"] = [pixels(f).tolist()]
+            tighten(frames,0,"1A",[()]*len(frames),plan)
+            return bow(frames[count//2])
+        # One exposure alone says nothing about the pull.
+        self.assertGreater(traced(1),.01)
+        self.assertLess(traced(16),.003)
+
     def test_a_deliberate_turn_is_a_corner_between_two_straight_runs(self):
         frames = sagging()
         xyz = points(frames[0])

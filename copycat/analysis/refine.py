@@ -9,7 +9,6 @@ taken from the version whose string the picture supports best.
 """
 from dataclasses import dataclass
 import difflib
-import hashlib
 import json
 from typing import NamedTuple
 
@@ -17,7 +16,7 @@ import numpy as np
 
 from copycat.analysis.calibration import lookup, pose_cords
 from copycat.analysis.calibration_spec import FINGERS, visit_ref
-from copycat.analysis.project import resolve, sources
+from copycat.analysis.project import packed, resolve, sources
 from copycat.analysis.lines import length
 from copycat.analysis.rope import even, string_lines, unit
 from copycat.analysis.timeline import layouts
@@ -49,10 +48,11 @@ class Visit(NamedTuple):
 
 @dataclass
 class Lines:
-    """String-like lines of one exposure as points, directions, weights and the length of a point."""
+    """String-like lines of one exposure as points, directions, weights, line numbers and the length of a point."""
     points: np.ndarray
     along: np.ndarray
     weight: np.ndarray
+    owner: np.ndarray
     step: float
 
     @classmethod
@@ -62,7 +62,8 @@ class Lines:
             return None
         parts = [even(line.points,max(3,int(length(line.points)/4))) for line in lines]
         return cls(np.vstack(parts),np.vstack([unit(np.gradient(p,axis=0)) for p in parts]),
-                   np.repeat([min(1,line.string) for line in lines],[len(p) for p in parts]),4/scale)
+                   np.repeat([min(1,line.string) for line in lines],[len(p) for p in parts]),
+                   np.repeat(range(len(parts)),[len(p) for p in parts]),4/scale)
 
 
 def read_lines(file, frames, spec):
@@ -167,11 +168,7 @@ def write(files, case, rows, origin, same):
                     run = i,key
     if spans or "straightSpans" in rule["tracks"][0]:
         rule["tracks"][0]["straightSpans"] = sorted(spans,key=lambda span:span["start"])
-    def pack(data):
-        return json.dumps(data,ensure_ascii=False,indent=1).encode()
-    raw = pack(table)
-    source["observationsSha256"] = hashlib.sha256(raw).hexdigest()
-    return dict(files[0],observations=raw,hypotheses=pack(source),constraints=pack(rule))
+    return packed(files[0],table,source,rule)
 
 
 def _joint(frame, name):
@@ -321,7 +318,7 @@ def choose_fingers(hands, most, closed=()):
 
 def _steps(old, new, frame, most):
     """Arrangements from one to the other with one contact changed at a time, in the order that needs less string."""
-    def way(a, b):
+    def way(a, b, let_go=False):
         # The ends of the string stay the ends.
         keys = ([contact_id(v.node) for v in r[:-1]]+["end"] for r in (a,b))
         codes = difflib.SequenceMatcher(None,*keys,autojunk=False).get_opcodes()
@@ -329,14 +326,21 @@ def _steps(old, new, frame, most):
         for tag,i,j,k,m in reversed(codes):
             if tag == "equal":
                 continue
+            gone = range(j-1,i-1,-1)
+            if let_go:
+                for x in gone:
+                    del now[x]
+                    out.append(list(now))
             for x in range(m-1,k-1,-1):
-                now.insert(j,b[x])
+                now.insert(i if let_go else j,b[x])
                 out.append(list(now))
-            for x in range(j-1,i-1,-1):
-                del now[x]
-                out.append(list(now))
+            if not let_go:
+                for x in gone:
+                    del now[x]
+                    out.append(list(now))
         return out
-    options = [way(old,new)[:-1],way(new,old)[-2::-1]]
+    # Where the string is too short to hold both, it leaves the old contacts first.
+    options = [way(old,new)[:-1],way(new,old)[-2::-1],way(old,new,True)[:-1]]
     best = min(options,key=lambda rows:max([max(0,_need(frame,[v.node for v in r])-most) for r in rows],default=0))
     for row in best:
         seen = set()

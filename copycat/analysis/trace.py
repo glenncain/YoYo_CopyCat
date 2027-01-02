@@ -7,7 +7,6 @@ between exposures. Whatever fails one of these stays untraced.
 """
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-import hashlib
 from itertools import islice
 import json
 
@@ -16,7 +15,7 @@ import numpy as np
 
 from copycat.analysis.calibration import lookup
 from copycat.analysis.lines import BANK, HALF, length, shift
-from copycat.analysis.project import resolve, sources, visit_ids
+from copycat.analysis.project import packed, resolve, sources, visit_ids
 from copycat.analysis.rope import SHOWN, even, follow_video, names
 from copycat.analysis.sampling import frame_range, open_video
 from copycat.analysis.taut import NODES, steady
@@ -419,16 +418,7 @@ def take_back(files, earlier, frames):
     merge(rules,named,"lines")
     for name,each in source["cases"].items():
         merge(each,cases["cases"][name],"assignments")
-    return _packed(files,table,source,rules)
-
-
-def _packed(files, table, source, rules):
-    """The layers with changed marks, and the fingerprint that ties them together."""
-    def pack(data):
-        return json.dumps(data,ensure_ascii=False,indent=1).encode()
-    raw = pack(table)
-    source["observationsSha256"] = hashlib.sha256(raw).hexdigest()
-    return dict(files,observations=raw,hypotheses=pack(source),constraints=pack(rules))
+    return packed(files,table,source,rules)
 
 
 def _simple(points):
@@ -504,4 +494,4 @@ def add_lines(files, found, *, redraw=False, visits=None, case=None):
                 each.setdefault("assignments",[]).extend(
                     dict(cord=p.cord,frame=i,line=f"{PREFIX}{n}",evidence="自动描线，沿已解出的该绳附近找到")
                     for n,p in enumerate(fresh))
-    return _packed(files,table,source,rules),dict(lines=lines,frames=frames,redrawn=redrawn)
+    return packed(files,table,source,rules),dict(lines=lines,frames=frames,redrawn=redrawn)

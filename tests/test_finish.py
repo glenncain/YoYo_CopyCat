@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 
 from copycat.analysis import finish as module
-from copycat.analysis.finish import doubts, finish
+from copycat.analysis.finish import doubts, finish, obey, sections
 from copycat.analysis.trace import take_back
 from copycat.motion import FrameError
 
@@ -54,7 +54,8 @@ class Finish(unittest.TestCase):
                                refine_project=lambda *a,**k:refined,choose_project=lambda *a,**k:({},dict(frames=list(counts))),
                                sources=lambda folder:{},take_back=lambda files,earlier,frames:files,
                                motion_json=lambda clip:clip.name,
-                               support=lambda frames,*a:np.full(6,worth[frames[0]])):
+                               support=lambda frames,*a:np.full(6,worth[frames[0]]),
+                               around_project=lambda *a,**k:({},[]),tauten_project=lambda *a,**k:({},[])):
             given = Path(root)/"given"
             given.mkdir()
             report = finish("v",given,"5A",Clip("given"),Path(root)/"out")
@@ -97,6 +98,49 @@ class Finish(unittest.TestCase):
 
     def test_blocked_exposures_survive_the_way_back_from_a_worker(self):
         self.assertEqual(pickle.loads(pickle.dumps(FrameError({3:"绳长不足"}))).reasons,{3:"绳长不足"})
+
+    def obeyed(self, wanted, solve, before=1., after=1.):
+        """Apply a rule that wants to change some exposures of a clip of 100."""
+        class Clip:
+            frames = [SimpleNamespace(model_dump=lambda i=i:dict(at=i,new=False)) for i in range(100)]
+            def model_dump(self):
+                return {}
+        asked = []
+        def make(without):
+            asked.append(set(without))
+            return [i for i in wanted if i not in without]
+        with patch.multiple(module,ProcessPoolExecutor=Pool,_resolve=lambda *a:solve(a[-1]),
+                            Motion=SimpleNamespace(model_validate=lambda data:data["frames"])):
+            frames,changed = obey(make,np.full(100,before),"v","p","5A",Clip(),
+                                  lambda frames,first=0:np.full(len(frames),after))
+        return frames and [f["at"] for f in frames if f["new"]],changed,asked
+
+    @staticmethod
+    def solved(span):
+        return ([dict(at=i,new=True) for i in range(span[0],span[-1]+1)],span[0]),None
+
+    def test_rules_are_solved_section_by_section(self):
+        self.assertEqual(sections([3,4,9,60,61]),[(3,4,9),(60,61)])
+        new,changed,_ = self.obeyed([3,4,9,60,61],self.solved)
+        self.assertEqual((new,changed),([*range(3,10),60,61],[3,4,9,60,61]))
+
+    def test_a_blocked_section_gives_up_what_is_in_the_way(self):
+        def solve(span):
+            if 9 in span:
+                return None,FrameError({9:"绳长不足"})
+            return self.solved(span)
+        new,changed,_ = self.obeyed([3,4,9,60],solve)
+        self.assertEqual((new,changed),([3,4,60],[3,4,60]))
+        # The exposure that fails need not be one that changed.
+        new,changed,_ = self.obeyed([3,4,18,30],
+                                    lambda span:(None,FrameError({10:"绳长不足"})) if 4 in span and 18 in span else self.solved(span))
+        self.assertEqual(changed,[3,18,30])
+        new,changed,asked = self.obeyed([3,4,60],lambda span:(None,ValueError("不收敛")) if 3 in span else self.solved(span))
+        self.assertEqual((new,asked[-1]),([60],{3,4}))
+
+    def test_a_section_that_the_picture_contradicts_is_dropped(self):
+        self.assertEqual(self.obeyed([3,4],self.solved,after=.95)[1],[3,4])
+        self.assertEqual(self.obeyed([3,4],self.solved,after=.8)[:2],(None,[]))
 
     def test_doubtful_moments_are_joined_and_sorted(self):
         worth = np.ones(40)
