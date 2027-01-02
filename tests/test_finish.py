@@ -112,12 +112,19 @@ class Finish(unittest.TestCase):
         with patch.multiple(module,ProcessPoolExecutor=Pool,_resolve=lambda *a:solve(a[-1]),
                             Motion=SimpleNamespace(model_validate=lambda data:data["frames"])):
             frames,changed = obey(make,np.full(100,before),"v","p","5A",Clip(),
-                                  lambda frames,first=0:np.full(len(frames),after))
+                                  lambda frames,first=0:after(frames) if callable(after) else np.full(len(frames),after))
         return frames and [f["at"] for f in frames if f["new"]],changed,asked
 
     @staticmethod
     def solved(span):
         return ([dict(at=i,new=True) for i in range(span[0],span[-1]+1)],span[0]),None
+
+    def test_only_the_exposures_the_picture_speaks_against_are_given_up(self):
+        def after(frames):
+            return np.array([0. if f["at"] == 4 and f["new"] else 1. for f in frames])
+        new,changed,asked = self.obeyed([3,4,5],lambda span:(([dict(at=i,new=i in span) for i in range(3,6)],3),None),
+                                         after=after)
+        self.assertEqual((new,changed,asked),([3,5],[3,5],[set(),{4}]))
 
     def test_rules_are_solved_section_by_section(self):
         self.assertEqual(sections([3,4,9,60,61]),[(3,4,9),(60,61)])

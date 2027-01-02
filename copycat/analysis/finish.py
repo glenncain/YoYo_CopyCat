@@ -86,14 +86,20 @@ def obey(make, before, file, folder, division, clip, weigh, *, hypothesis=None, 
         bad = False
         for key in keys:
             part,error = known[key]
-            if part and weigh(*part)[np.array(key)-part[1]].mean() >= before[list(key)].mean()-LOSS:
-                continue
+            if part:
+                lost = before[list(key)]-weigh(*part)[np.array(key)-part[1]]
+                if lost.mean() <= LOSS:
+                    continue
+                # The picture speaks against the rule at these exposures only.
+                near = {i for i,loss in zip(key,lost) if loss > LOSS}
+            else:
+                # What is in the way may lie next to the exposure that fails, and may be longer than a moment.
+                reasons = getattr(error,"reasons",None) or key
+                far = {i:min(abs(i-j) for j in reasons) for i in key}
+                room = max(1<<tries,min(far.values()))
+                near = {i for i in key if far[i] <= room}
+            without |= near
             bad = True
-            # What is in the way may lie next to the exposure that fails, and may be longer than a moment.
-            reasons = getattr(error,"reasons",None) or key
-            far = {i:min(abs(i-j) for j in reasons) for i in key}
-            room = max(1<<tries,min(far.values()))
-            without |= {i for i in key if far[i] <= room}
         if not bad:
             frames = [f.model_dump() for f in clip.frames]
             for key in keys:
